@@ -1,32 +1,31 @@
-# ===== 运行时数据（绝不提交） =====
-# SQLite 数据库（含真实用户账号）
-*.db
-*.db-journal
-*.db-wal
-*.db-shm
-
-# 上传文件
-uploads/
-
-# 日志
-*.log
-nohup.out
-
 # ===== 编译产物 =====
+build/
+cmake-build-*/
 server
-tools/*_test
+server_new
+server_sqlite
+server_multi
+server_test*
+chess_engine_test
 *.o
-*.obj
+*.a
 
-# ===== 运行时自动生成 =====
-www/index.html
+# ===== 运行数据（含用户内容，不要上传）=====
+chatroom.db
+chatroom.db-journal
+*.db
+*.db-*
+server.log
+chat_history.log
+chat_avatars.log
+*.pem
+*.key
 
-# ===== 开发环境 / 系统 =====
+# ===== 系统/编辑器 =====
+.DS_Store
+*.swp
 .vscode/
 .idea/
-__pycache__/
-*.pyc
 
-# ===== 测试/临时 =====
-/tmp/
-.DS_Store
+# ===== 上传文件目录（服务器运行时生成）=====
+uploads/

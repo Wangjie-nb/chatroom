@@ -277,6 +277,7 @@ public:
 class ChatUser:public Handler{
 public:
     char nick[64]={};
+    char username[64]={};       // 登录用户名（用于管理员权限查找）
     std::string token;          // 持久身份标识（用于断线重连恢复房间）
     time_t last_active=time(nullptr);
     virtual bool is_chat(){return true;}
@@ -356,7 +357,17 @@ public:
     }
     // 撤回：按完整消息文本从 Redis 缓存精确删除（LREM 删除所有匹配项）
     void remove_message(const std::string& msg) {
-        redisReply* r = command("LREM chat:messages 0 %s", msg.c_str());
+        // 遍历列表，找到匹配的消息（纯内容 或以 |content 结尾的带ID格式）
+        redisReply* r = command("LRANGE chat:messages 0 -1");
+        if (r && r->type == REDIS_REPLY_ARRAY) {
+            for (size_t i = 0; i < r->elements; i++) {
+                std::string raw = r->element[i]->str ? r->element[i]->str : "";
+                if (raw == msg || (raw.size() > msg.size() && raw.substr(raw.size()-msg.size()) == msg && raw[raw.size()-msg.size()-1] == '|')) {
+                    redisReply* d = command("LREM chat:messages 0 %s", raw.c_str());
+                    if (d) freeReplyObject(d);
+                }
+            }
+        }
         if (r) freeReplyObject(r);
     }
     std::vector<std::string> get_recent_messages(int count = 100) {
@@ -417,6 +428,11 @@ public:
         exec("CREATE TABLE IF NOT EXISTS avatars (nick TEXT PRIMARY KEY, url TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
         exec("CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, content TEXT DEFAULT '', images TEXT DEFAULT '', privacy INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
         exec("CREATE TABLE IF NOT EXISTS favorites (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, msg_id INTEGER DEFAULT 0, sender TEXT DEFAULT '', content TEXT DEFAULT '', msg_time INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        exec("CREATE TABLE IF NOT EXISTS friends (id INTEGER PRIMARY KEY AUTOINCREMENT, user_a TEXT NOT NULL, user_b TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_a,user_b))");
+        exec("CREATE TABLE IF NOT EXISTS friend_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL, status INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        exec("CREATE TABLE IF NOT EXISTS pm_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL, content TEXT NOT NULL, msg_type TEXT DEFAULT 'text', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        exec("CREATE TABLE IF NOT EXISTS pm_read (user_a TEXT NOT NULL, user_b TEXT NOT NULL, last_read_id INTEGER DEFAULT 0, PRIMARY KEY(user_a,user_b))");
+        exec("CREATE TABLE IF NOT EXISTS user_bg (username TEXT PRIMARY KEY, bg TEXT NOT NULL DEFAULT '')");
         {sqlite3_stmt* ch; bool has_priv=false;
         if(sqlite3_prepare_v2(db,"PRAGMA table_info(posts)",-1,&ch,nullptr)==SQLITE_OK){
             while(sqlite3_step(ch)==SQLITE_ROW){const char* v=(const char*)sqlite3_column_text(ch,1);if(v&&strcmp(v,"privacy")==0)has_priv=true;}
@@ -440,7 +456,7 @@ public:
             sqlite3_step(stmt); sqlite3_finalize(stmt);
         }
     }
-    void add_message(const std::string& nick, const std::string& content, const std::string& type = "text") {
+    int add_message(const std::string& nick, const std::string& content, const std::string& type = "text") {
         sqlite3_stmt* stmt;
         const char* sql = "INSERT INTO messages (nick, content, msg_type) VALUES (?, ?, ?)";
         if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
@@ -448,20 +464,23 @@ public:
             sqlite3_bind_text(stmt, 2, content.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(stmt, 3, type.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_step(stmt); sqlite3_finalize(stmt);
+            return (int)sqlite3_last_insert_rowid(db);
         }
+        return 0;
     }
-    std::vector<std::pair<std::string, std::string>> get_recent_messages(int limit = 100) {
-        // 返回 (unix时间戳, 昵称：内容)，供历史消息带发送时间
-        std::vector<std::pair<std::string, std::string>> msgs;
+    std::vector<std::tuple<int,std::string,std::string>> get_recent_messages(int limit = 100) {
+        // 返回 (数据库ID, unix时间戳, 昵称：内容)，历史消息使用真实ID确保所有用户一致
+        std::vector<std::tuple<int,std::string,std::string>> msgs;
         sqlite3_stmt* stmt;
-        const char* sql = "SELECT strftime('%s', created_at) AS t, nick, content FROM (SELECT created_at, nick, content FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id ASC";
+        const char* sql = "SELECT id, strftime('%s', created_at) AS t, nick, content FROM (SELECT id, created_at, nick, content FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id ASC";
         if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
             sqlite3_bind_int(stmt, 1, limit);
             while (sqlite3_step(stmt) == SQLITE_ROW) {
-                std::string t = (const char*)sqlite3_column_text(stmt, 0);
-                std::string nick = (const char*)sqlite3_column_text(stmt, 1);
-                std::string content = (const char*)sqlite3_column_text(stmt, 2);
-                msgs.push_back({t, nick+"："+content});
+                int id = sqlite3_column_int(stmt, 0);
+                std::string t = (const char*)sqlite3_column_text(stmt, 1);
+                std::string nick = (const char*)sqlite3_column_text(stmt, 2);
+                std::string content = (const char*)sqlite3_column_text(stmt, 3);
+                msgs.push_back({id, t, nick+"："+content});
             }
             sqlite3_finalize(stmt);
         }
@@ -508,7 +527,7 @@ public:
     }
     // ---- 账号系统 ----
     void ensure_account_columns(){
-        bool has_u=false,has_p=false,has_s=false,has_t=false,has_a=false,has_b=false;
+        bool has_u=false,has_p=false,has_s=false,has_t=false,has_a=false,has_b=false,has_m=false,has_bu=false;
         sqlite3_stmt* st;
         if(sqlite3_prepare_v2(db,"PRAGMA table_info(users)",-1,&st,nullptr)==SQLITE_OK){
             while(sqlite3_step(st)==SQLITE_ROW){
@@ -516,7 +535,7 @@ public:
                 if(!nm)continue;std::string n=nm;
                 if(n=="username")has_u=true;if(n=="pass_hash")has_p=true;
                 if(n=="salt")has_s=true;if(n=="token")has_t=true;
-                if(n=="is_admin")has_a=true;if(n=="banned")has_b=true;}
+                if(n=="is_admin")has_a=true;if(n=="banned")has_b=true;if(n=="mute_until")has_m=true;if(n=="ban_until")has_bu=true;}
             sqlite3_finalize(st);}
         if(!has_u)exec("ALTER TABLE users ADD COLUMN username TEXT DEFAULT ''");
         if(!has_p)exec("ALTER TABLE users ADD COLUMN pass_hash TEXT DEFAULT ''");
@@ -524,6 +543,8 @@ public:
         if(!has_t)exec("ALTER TABLE users ADD COLUMN token TEXT DEFAULT ''");
         if(!has_a)exec("ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0");
         if(!has_b)exec("ALTER TABLE users ADD COLUMN banned INTEGER DEFAULT 0");
+        if(!has_m)exec("ALTER TABLE users ADD COLUMN mute_until INTEGER DEFAULT 0");
+        if(!has_bu)exec("ALTER TABLE users ADD COLUMN ban_until INTEGER DEFAULT 0");
     }
     // 返回 0=成功,1=用户名已存在,2=失败；成功时 token_out 为会话 token
     int register_user(const std::string& u,const std::string& p,std::string& token_out){
@@ -563,12 +584,17 @@ public:
             sqlite3_finalize(st);}
         if(salt.empty()||ph.empty())return "";
         if(sha256_hex(salt+p)!=ph)return "";
-        std::string newtk=gen_session_token();
-        if(sqlite3_prepare_v2(db,"UPDATE users SET token=?, last_seen=CURRENT_TIMESTAMP WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
-            sqlite3_bind_text(st,1,newtk.c_str(),-1,SQLITE_TRANSIENT);
-            sqlite3_bind_text(st,2,u.c_str(),-1,SQLITE_TRANSIENT);
+        // 支持多设备同时在线：登录不轮换 token（token 长期有效，任意设备重连都有效）
+        std::string tk;
+        if(sqlite3_prepare_v2(db,"SELECT token FROM users WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,u.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW){const char* v=(const char*)sqlite3_column_text(st,0); if(v)tk=v;}
+            sqlite3_finalize(st);}
+        if(tk.empty())tk=gen_session_token();
+        if(sqlite3_prepare_v2(db,"UPDATE users SET last_seen=CURRENT_TIMESTAMP WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,u.c_str(),-1,SQLITE_TRANSIENT);
             sqlite3_step(st);sqlite3_finalize(st);}
-        return newtk;
+        return tk;
     }
     // 根据会话 token 找昵称（用于自动登录）
     std::string nick_by_token(const std::string& tk){
@@ -580,6 +606,16 @@ public:
             if(sqlite3_step(st)==SQLITE_ROW){const char* n=(const char*)sqlite3_column_text(st,0);if(n)nick=n;}
             sqlite3_finalize(st);}
         return nick;
+    }
+    std::string username_by_token(const std::string& tk){
+        if(tk.empty())return "";
+        std::string uname;
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT username FROM users WHERE token=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,tk.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW){const char* n=(const char*)sqlite3_column_text(st,0);if(n)uname=n;}
+            sqlite3_finalize(st);}
+        return uname;
     }
     // ---- 管理员 / 封禁 ----
     void ensure_admin(){
@@ -605,20 +641,134 @@ public:
             sqlite3_finalize(st);}
         return ret;
     }
-    void set_ban(const std::string& nick,int val){
+    // 封禁：minutes=0 解封，>0 临时封禁到 now+minutes*60，-1 永久封禁
+    void set_ban(const std::string& nick,int minutes){
         sqlite3_stmt* st;
-        if(sqlite3_prepare_v2(db,"UPDATE users SET banned=? WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
-            sqlite3_bind_int(st,1,val);sqlite3_bind_text(st,2,nick.c_str(),-1,SQLITE_TRANSIENT);
+        long long until = 0;
+        int banned = 0;
+        if(minutes == -1){ banned = 1; until = 0; }  // 永久封禁
+        else if(minutes > 0){ banned = 1; until = (long long)time(nullptr)+minutes*60LL; }  // 临时封禁
+        else { banned = 0; until = 0; }  // 解封
+        if(sqlite3_prepare_v2(db,"UPDATE users SET banned=?, ban_until=? WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_int(st,1,banned);sqlite3_bind_int64(st,2,until);sqlite3_bind_text(st,3,nick.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_step(st);sqlite3_finalize(st);}
+    }
+    // 禁言：minutes=0 解除，>0 临时禁言到 now+minutes*60，-1 永久禁言
+    void set_mute(const std::string& nick,int minutes){
+        sqlite3_stmt* st;
+        long long until = 0;
+        if(minutes == -1) until = -1;  // 永久禁言
+        else if(minutes > 0) until = (long long)time(nullptr)+minutes*60LL;  // 临时禁言
+        fprintf(stderr,"[SET_MUTE] nick=%s minutes=%d until=%lld\n",nick.c_str(),minutes,until);
+        if(sqlite3_prepare_v2(db,"UPDATE users SET mute_until=? WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_int64(st,1,until);sqlite3_bind_text(st,2,nick.c_str(),-1,SQLITE_TRANSIENT);
+            int rc=sqlite3_step(st);
+            fprintf(stderr,"[SET_MUTE] step rc=%d changes=%d err=%s\n",rc,sqlite3_changes(db),sqlite3_errmsg(db));
+            sqlite3_finalize(st);
+        }else{
+            fprintf(stderr,"[SET_MUTE] prepare failed: %s\n",sqlite3_errmsg(db));
+        }
+    }
+    long long get_mute(const std::string& nick){
+        sqlite3_stmt* st; long long until=0;
+        // 先按 username 查
+        if(sqlite3_prepare_v2(db,"SELECT mute_until FROM users WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,nick.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW) until=sqlite3_column_int64(st,0);
+            sqlite3_finalize(st);}
+        // username 查不到再按 nick 查（兼容匿名登录 /join）
+        if(until==0){
+            if(sqlite3_prepare_v2(db,"SELECT mute_until FROM users WHERE nick=?",-1,&st,nullptr)==SQLITE_OK){
+                sqlite3_bind_text(st,1,nick.c_str(),-1,SQLITE_TRANSIENT);
+                if(sqlite3_step(st)==SQLITE_ROW) until=sqlite3_column_int64(st,0);
+                sqlite3_finalize(st);}}
+        return until;
+    }
+    // 聊天背景（跟账号走，存服务器）
+    void set_bg(const std::string& username,const std::string& url){
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"INSERT INTO user_bg(username,bg) VALUES(?,?) ON CONFLICT(username) DO UPDATE SET bg=excluded.bg",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,username.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,url.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_step(st); sqlite3_finalize(st);}
+    }
+    std::string get_bg(const std::string& username){
+        sqlite3_stmt* st; std::string bg;
+        if(sqlite3_prepare_v2(db,"SELECT bg FROM user_bg WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,username.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW){const char* v=(const char*)sqlite3_column_text(st,0); if(v)bg=v;}
+            sqlite3_finalize(st);}
+        return bg;
+    }
+    // 管理员删除任意动态（不校验归属）
+    bool del_post_admin(long long id){
+        sqlite3_stmt* st; bool ok=false;
+        if(sqlite3_prepare_v2(db,"DELETE FROM posts WHERE id=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_int64(st,1,id);sqlite3_step(st);
+            ok=sqlite3_changes(db)>0;sqlite3_finalize(st);}
+        return ok;
+    }
+    // 按日期删除聊天记录（YYYY-MM-DD）
+    int clear_messages_by_date(const std::string& date){
+        sqlite3_stmt* st; int cnt=0;
+        if(sqlite3_prepare_v2(db,"DELETE FROM messages WHERE date(created_at)=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,date.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_step(st); cnt=sqlite3_changes(db); sqlite3_finalize(st);}
+        return cnt;
+    }
+    // 删除单条消息
+    bool delete_message(int mid){
+        sqlite3_stmt* st; bool ok=false;
+        if(sqlite3_prepare_v2(db,"DELETE FROM messages WHERE id=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_int(st,1,mid);sqlite3_step(st);
+            ok=sqlite3_changes(db)>0;sqlite3_finalize(st);}
+        return ok;
+    }
+    // 设置/取消管理员
+    void set_admin(const std::string& username,int val){
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"UPDATE users SET is_admin=? WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_int(st,1,val);sqlite3_bind_text(st,2,username.c_str(),-1,SQLITE_TRANSIENT);
             sqlite3_step(st);sqlite3_finalize(st);}
     }
     int is_banned(const std::string& nick){
         if(nick.empty())return 0;
-        sqlite3_stmt* st;int ret=0;
-        if(sqlite3_prepare_v2(db,"SELECT banned FROM users WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+        sqlite3_stmt* st;int ret=0;long long ban_until=0;
+        // 先按 username 查
+        if(sqlite3_prepare_v2(db,"SELECT banned, ban_until FROM users WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
             sqlite3_bind_text(st,1,nick.c_str(),-1,SQLITE_TRANSIENT);
-            if(sqlite3_step(st)==SQLITE_ROW)ret=sqlite3_column_int(st,0);
+            if(sqlite3_step(st)==SQLITE_ROW){ret=sqlite3_column_int(st,0);ban_until=sqlite3_column_int64(st,1);}
             sqlite3_finalize(st);}
+        // username 查不到再按 nick 查
+        if(ret==0){
+            if(sqlite3_prepare_v2(db,"SELECT banned, ban_until FROM users WHERE nick=?",-1,&st,nullptr)==SQLITE_OK){
+                sqlite3_bind_text(st,1,nick.c_str(),-1,SQLITE_TRANSIENT);
+                if(sqlite3_step(st)==SQLITE_ROW){ret=sqlite3_column_int(st,0);ban_until=sqlite3_column_int64(st,1);}
+                sqlite3_finalize(st);}}
+        // 如果是临时封禁且已到期，自动解封
+        if(ret==1 && ban_until>0 && ban_until<=(long long)time(nullptr)){
+            set_ban(nick,0);
+            return 0;
+        }
         return ret;
+    }
+    // 解析用户标识：支持昵称或用户名，返回 username，不存在返回空
+    std::string resolve_user(const std::string& who){
+        if(who.empty())return "";
+        std::string by_nick=get_username(who);
+        if(!by_nick.empty())return by_nick;
+        // who 本身可能是 username
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT username FROM users WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,who.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW){
+                const char*v=(const char*)sqlite3_column_text(st,0);
+                std::string result = v ? std::string(v) : who;
+                sqlite3_finalize(st);
+                return result;
+            }
+            sqlite3_finalize(st);}
+        return "";
     }
     std::vector<std::string> list_users(){
         std::vector<std::string> out;
@@ -641,6 +791,15 @@ public:
             if(sqlite3_step(st)==SQLITE_ROW){const char* v=(const char*)sqlite3_column_text(st,0);if(v)un=v;}
             sqlite3_finalize(st);}
         return un;
+    }
+    std::string get_nick_by_username(const std::string& uname){
+        std::string nk;
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT nick FROM users WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,uname.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW){const char* v=(const char*)sqlite3_column_text(st,0);if(v)nk=v;}
+            sqlite3_finalize(st);}
+        return nk;
     }
     int verify_pwd(const std::string& nick,const std::string& p){
         std::string salt,ph;
@@ -845,6 +1004,216 @@ public:
             ok=sqlite3_changes(db)>0;
             sqlite3_finalize(st);}
         return ok;
+    }
+    // ===== 好友系统 =====
+    // 用户是否存在（按 username），返回其 nick
+    std::string nick_by_username(const std::string& u){
+        if(u.empty())return "";
+        std::string nick;
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT nick FROM users WHERE username=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,u.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW){const char* n=(const char*)sqlite3_column_text(st,0);if(n)nick=n;}
+            sqlite3_finalize(st);}
+        return nick;
+    }
+    // 发起好友申请：0成功 1已申请过 2已是好友 3用户不存在
+    int add_friend_request(const std::string& from, const std::string& to){
+        if(nick_by_username(to).empty()||from==to)return 3;
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT 1 FROM friends WHERE (user_a=? AND user_b=?) OR (user_a=? AND user_b=?)",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,from.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,to.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,3,to.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,4,from.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW){sqlite3_finalize(st);return 2;}
+            sqlite3_finalize(st);}
+        if(sqlite3_prepare_v2(db,"SELECT 1 FROM friend_requests WHERE from_user=? AND to_user=? AND status=0",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,from.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,to.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW){sqlite3_finalize(st);return 1;}
+            sqlite3_finalize(st);}
+        if(sqlite3_prepare_v2(db,"INSERT INTO friend_requests (from_user,to_user) VALUES (?,?)",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,from.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,to.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_step(st);sqlite3_finalize(st);}
+        return 0;
+    }
+    // 发给我的待处理申请：返回 "from_username|from_nick;..."
+    std::string get_friend_requests(const std::string& me){
+        std::string out;
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT r.from_user, u.nick FROM friend_requests r LEFT JOIN users u ON u.username=r.from_user WHERE r.to_user=? AND r.status=0 ORDER BY r.id DESC",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,me.c_str(),-1,SQLITE_TRANSIENT);
+            while(sqlite3_step(st)==SQLITE_ROW){
+                const char* fu=(const char*)sqlite3_column_text(st,0);
+                const char* fn=(const char*)sqlite3_column_text(st,1);
+                out+=std::string(fu?fu:"")+"|"+url_encode(fn?fn:"")+";";
+            }
+            sqlite3_finalize(st);}
+        return out;
+    }
+    // 我发出的待处理申请数量
+    int count_sent_requests(const std::string& me){
+        int n=0;sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT COUNT(*) FROM friend_requests WHERE from_user=? AND status=0",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,me.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW)n=sqlite3_column_int(st,0);
+            sqlite3_finalize(st);}
+        return n;
+    }
+    // 处理申请：0成功 1没有该申请
+    int handle_friend_request(const std::string& me, const std::string& from, bool accept){
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"UPDATE friend_requests SET status=? WHERE from_user=? AND to_user=? AND status=0",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_int(st,1,accept?1:2);
+            sqlite3_bind_text(st,2,from.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,3,me.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_step(st);
+            bool changed=sqlite3_changes(db)>0;
+            sqlite3_finalize(st);
+            if(!changed)return 1;}
+        if(accept){
+            if(sqlite3_prepare_v2(db,"INSERT OR IGNORE INTO friends (user_a,user_b) VALUES (?,?),(?,?)",-1,&st,nullptr)==SQLITE_OK){
+                sqlite3_bind_text(st,1,from.c_str(),-1,SQLITE_TRANSIENT);
+                sqlite3_bind_text(st,2,me.c_str(),-1,SQLITE_TRANSIENT);
+                sqlite3_bind_text(st,3,me.c_str(),-1,SQLITE_TRANSIENT);
+                sqlite3_bind_text(st,4,from.c_str(),-1,SQLITE_TRANSIENT);
+                sqlite3_step(st);sqlite3_finalize(st);}
+        }
+        return 0;
+    }
+    // 好友列表：username|nick|avatar;...
+    std::string get_friends(const std::string& me){
+        std::string out;
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT u.username,u.nick,u.avatar FROM friends f LEFT JOIN users u ON u.username=f.user_b WHERE f.user_a=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,me.c_str(),-1,SQLITE_TRANSIENT);
+            while(sqlite3_step(st)==SQLITE_ROW){
+                const char* un=(const char*)sqlite3_column_text(st,0);
+                const char* nn=(const char*)sqlite3_column_text(st,1);
+                const char* av=(const char*)sqlite3_column_text(st,2);
+                out+=std::string(un?un:"")+"|"+url_encode(nn?nn:"")+"|"+url_encode(av?av:"")+";";
+            }
+            sqlite3_finalize(st);}
+        return out;
+    }
+    bool is_friend(const std::string& a, const std::string& b){
+        bool ok=false;sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT 1 FROM friends WHERE (user_a=? AND user_b=?) OR (user_a=? AND user_b=?)",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,a.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,b.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,3,b.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,4,a.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW)ok=true;
+            sqlite3_finalize(st);}
+        return ok;
+    }
+    void del_friend(const std::string& a, const std::string& b){
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"DELETE FROM friends WHERE (user_a=? AND user_b=?) OR (user_a=? AND user_b=?)",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,a.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,b.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,3,b.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,4,a.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_step(st);sqlite3_finalize(st);}
+    }
+    // ===== 单聊消息 =====
+    long long add_pm(const std::string& from, const std::string& to, const std::string& content, const std::string& type="text"){
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"INSERT INTO pm_messages (from_user,to_user,content,msg_type) VALUES (?,?,?,?)",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,from.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,to.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,3,content.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,4,type.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_DONE){long long id=sqlite3_last_insert_rowid(db);sqlite3_finalize(st);return id;}
+            sqlite3_finalize(st);}
+        return 0;
+    }
+    // 与某好友的历史：id|from|content|time;  （time 为 unix 秒）
+    std::string get_pm_history(const std::string& a, const std::string& b, int limit){
+        std::string out;
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT id,from_user,content,strftime('%s',created_at) FROM pm_messages WHERE (from_user=? AND to_user=?) OR (from_user=? AND to_user=?) ORDER BY id DESC LIMIT ?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,a.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,b.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,3,b.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,4,a.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_int(st,5,limit);
+            while(sqlite3_step(st)==SQLITE_ROW){
+                long long id=sqlite3_column_int64(st,0);
+                const char* fu=(const char*)sqlite3_column_text(st,1);
+                const char* ct=(const char*)sqlite3_column_text(st,2);
+                const char* tm=(const char*)sqlite3_column_text(st,3);
+                out+=std::to_string(id)+"|"+url_encode(fu?fu:"")+"|"+url_encode(ct?ct:"")+"|"+url_encode(tm?tm:"")+";";
+            }
+            sqlite3_finalize(st);}
+        return out;
+    }
+    // 会话列表：other_username|other_nick|last_content|last_time|unread;  （未读=对方发给我的未读条数）
+    std::string get_convos(const std::string& me){
+        std::string out;
+        sqlite3_stmt* st;
+        std::vector<std::tuple<std::string,std::string,std::string,long long>> rows;
+        if(sqlite3_prepare_v2(db,"SELECT CASE WHEN from_user=? THEN to_user ELSE from_user END, content, strftime('%s',created_at), id FROM pm_messages WHERE from_user=? OR to_user=? ORDER BY id DESC",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,me.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,me.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,3,me.c_str(),-1,SQLITE_TRANSIENT);
+            while(sqlite3_step(st)==SQLITE_ROW){
+                const char* o=(const char*)sqlite3_column_text(st,0);
+                const char* c=(const char*)sqlite3_column_text(st,1);
+                const char* t=(const char*)sqlite3_column_text(st,2);
+                rows.push_back({o?o:"",c?c:"",t?t:"",sqlite3_column_int64(st,3)});
+            }
+            sqlite3_finalize(st);}
+        std::map<std::string,std::tuple<std::string,std::string,long long>> latest; // other -> (content,time,mid)
+        for(auto& r:rows){
+            std::string o=std::get<0>(r);
+            if(latest.find(o)==latest.end())latest[o]={std::get<1>(r),std::get<2>(r),std::get<3>(r)};
+        }
+        for(auto& kv:latest){
+            std::string other=kv.first;
+            std::string nick=nick_by_username(other);
+            long long unread=get_unread_pm(me,other);
+            std::string content=std::get<0>(kv.second);
+            // 截断长内容
+            if(content.size()>60)content=content.substr(0,60);
+            out+=other+"|"+url_encode(nick)+"|"+url_encode(content)+"|"+std::get<1>(kv.second)+"|"+std::to_string(unread)+";";
+        }
+        return out;
+    }
+    long long get_unread_pm(const std::string& me, const std::string& other){
+        long long last=0;sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT last_read_id FROM pm_read WHERE user_a=? AND user_b=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,me.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,other.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(st)==SQLITE_ROW)last=sqlite3_column_int64(st,0);
+            sqlite3_finalize(st);}
+        long long n=0;
+        if(sqlite3_prepare_v2(db,"SELECT COUNT(*) FROM pm_messages WHERE from_user=? AND to_user=? AND id>?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,other.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,me.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_int64(st,3,last);
+            if(sqlite3_step(st)==SQLITE_ROW)n=sqlite3_column_int64(st,0);
+            sqlite3_finalize(st);}
+        return n;
+    }
+    void mark_pm_read(const std::string& me, const std::string& other){
+        sqlite3_stmt* st;
+        if(sqlite3_prepare_v2(db,"SELECT MAX(id) FROM pm_messages WHERE from_user=? AND to_user=?",-1,&st,nullptr)==SQLITE_OK){
+            sqlite3_bind_text(st,1,other.c_str(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(st,2,me.c_str(),-1,SQLITE_TRANSIENT);
+            long long mx=0;
+            if(sqlite3_step(st)==SQLITE_ROW)mx=sqlite3_column_int64(st,0);
+            sqlite3_finalize(st);
+            if(mx>0){
+                if(sqlite3_prepare_v2(db,"INSERT INTO pm_read (user_a,user_b,last_read_id) VALUES (?,?,?) ON CONFLICT(user_a,user_b) DO UPDATE SET last_read_id=excluded.last_read_id",-1,&st,nullptr)==SQLITE_OK){
+                    sqlite3_bind_text(st,1,me.c_str(),-1,SQLITE_TRANSIENT);
+                    sqlite3_bind_text(st,2,other.c_str(),-1,SQLITE_TRANSIENT);
+                    sqlite3_bind_int64(st,3,mx);
+                    sqlite3_step(st);sqlite3_finalize(st);}
+            }
+        }
     }
 };
 static DatabaseClient g_db;
@@ -1312,6 +1681,7 @@ public:
     void gun_tick_all();
     int online_count();
     ChatUser*find_user(const std::string&name);
+    ChatUser*find_user_by_username(const std::string&uname);
 
     static const size_t HIST_MAX=100;static const long HIST_TTL=86400;
     std::deque<std::pair<time_t,std::string>>hist;
@@ -1368,20 +1738,23 @@ void Reactor::save_hist(const std::string&msg){
     if(hist.size()>HIST_MAX)hist.pop_front();
     std::ofstream f(hist_file,std::ios::app);
     if(f)f<<now<<'\t'<<msg;
-    // 同步写入 Redis 缓存
-    g_redis.add_message(msg);
-    // 同步写入 SQLite 持久化
+    // 同步写入 SQLite 持久化（先存，得到自增ID）
+    int msg_id = 0;
     size_t colon=msg.find("：");
     if(colon!=std::string::npos){
         std::string nick=msg.substr(0,colon);
-        std::string content=msg.substr(colon+1);
+        std::string content=msg.substr(colon+3);  // 全角冒号"："是3字节UTF-8
         std::string type="text";
         if(content.find("[图片]")==0)type="image";
         else if(content.find("[文件]")==0)type="file";
         else if(content.find("[视频]")==0)type="video";
         else if(content.find("[语音]")==0)type="audio";
-        g_db.add_message(nick,content,type);
-    }}
+        msg_id = g_db.add_message(nick,content,type);
+    }
+    // 同步写入 Redis 缓存（带上数据库ID，格式：id|content）
+    if(msg_id > 0) g_redis.add_message(std::to_string(msg_id)+"|"+msg);
+    else g_redis.add_message("0|"+msg);
+}
 
 void Reactor::rewrite_hist(){
     if(hist_file.empty())return;
@@ -1396,28 +1769,31 @@ void Reactor::purge_hist(){
 
 void Reactor::send_hist(ChatUser*u){
     // 历史消息统一分配 MSGID（供前端收藏/定位），并带消息发送时间戳
-    auto send_one=[&](const std::string&text, const std::string&tsec="0"){
+    auto send_one=[&](const std::string&text, const std::string&tsec="0", int fixed_id=0){
         std::string nick; size_t cp=text.find_first_of("：:");
         if(cp!=std::string::npos&&cp>0) nick=text.substr(0,cp);
-        int mid=record_msg(nick,text);
+        int mid = fixed_id > 0 ? fixed_id : record_msg(nick,text);
         u->send_msg("MSGID|"+std::to_string(mid)+"|"+tsec+"|"+text);
     };
-    // 优先从 Redis 缓存读取
-    if(g_redis.is_connected()){
-        auto msgs = g_redis.get_recent_messages(100);
-        if(!msgs.empty()){
-            u->send_msg("--- recent "+std::to_string(msgs.size())+" messages ---\n");
-            for(auto&m:msgs)send_one(m);
-            u->send_msg("--- end of history ---\n");
-            return;
-        }
-    }
-    // 其次从 SQLite 持久化读取
+    // 优先从 SQLite 持久化读取（数据库是权威来源，避免 Redis 只有部分消息）
     if(g_db.is_connected()){
         auto msgs = g_db.get_recent_messages(100);
         if(!msgs.empty()){
             u->send_msg("--- recent "+std::to_string(msgs.size())+" messages ---\n");
-            for(auto&m:msgs)send_one(m.second, m.first);
+            for(auto&m:msgs)send_one(std::get<2>(m), std::get<1>(m), std::get<0>(m));
+            u->send_msg("--- end of history ---\n");
+            return;
+        }
+    }
+    // 其次从 Redis 缓存读取
+    if(g_redis.is_connected()){
+        auto msgs = g_redis.get_recent_messages(100);
+        if(!msgs.empty()){
+            u->send_msg("--- recent "+std::to_string(msgs.size())+" messages ---\n");
+            for(auto&m:msgs){
+                int hid = (int)(std::hash<std::string>{}(m) & 0x7FFFFFFF);
+                send_one(m, "0", hid);
+            }
             u->send_msg("--- end of history ---\n");
             return;
         }
@@ -1425,7 +1801,10 @@ void Reactor::send_hist(ChatUser*u){
     // 最后降级到内存
     if(hist.empty())return;
     u->send_msg("--- recent "+std::to_string(hist.size())+" messages ---\n");
-    for(auto&m:hist)send_one(m.second, std::to_string((long long)m.first));
+    for(auto&m:hist){
+        int hid = (int)(std::hash<std::string>{}(m.second) & 0x7FFFFFFF);
+        send_one(m.second, std::to_string((long long)m.first), hid);
+    }
     u->send_msg("--- end of history ---\n");}
 
 // ==================== 头像 ====================
@@ -1552,6 +1931,9 @@ int Reactor::online_count(){
 ChatUser*Reactor::find_user(const std::string&name){
     for(auto&c:hs){auto*u=(ChatUser*)c.get();if(u->is_chat()&&u->fd>=0&&name==u->nick)return u;}
     return nullptr;}
+ChatUser*Reactor::find_user_by_username(const std::string&uname){
+    for(auto&c:hs){auto*u=(ChatUser*)c.get();if(u->is_chat()&&u->fd>=0&&uname==u->username)return u;}
+    return nullptr;}
 
 void Reactor::snake_tick_all(){
     long long now_ms=snk_now_ms();
@@ -1673,6 +2055,26 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
     if(text.empty())return;
     {std::string tr=text;while(!tr.empty()&&(tr.back()=='\n'||tr.back()=='\r'||tr.back()==' '||tr.back()=='\t'))tr.pop_back();
     if(tr=="ping"){self->send_msg("pong\n");return;}}
+    // 禁言检查：普通聊天消息（非 / 命令、非 POST/FAV 等协议）拒绝发送
+    if(text[0]!='/' && text.rfind("POST|",0)!=0 && text.rfind("FAV|",0)!=0 && text.rfind("UNFAV|",0)!=0
+       && text.rfind("FAVS|",0)!=0 && text.rfind("POSTPRIV|",0)!=0 && text.rfind("POSTDEL|",0)!=0
+       && text.rfind("AVATAR|",0)!=0 && text.rfind("PROFILE|",0)!=0 && text.rfind("USER|",0)!=0
+       && text.rfind("GAME|",0)!=0 && text.rfind("G5|",0)!=0 && text.rfind("GUN|",0)!=0
+       && text.rfind("TANK|",0)!=0 && text.rfind("SNAKE|",0)!=0 && text.rfind("SANXIAO|",0)!=0){
+        long long mute_until=g_db.get_mute(self->username);
+        if(mute_until==0 && self->nick[0])mute_until=g_db.get_mute(self->nick);
+        fprintf(stderr,"[MUTE-CHECK] user=%s nick=%s mute_until=%lld now=%lld msg=%.20s\n",
+            self->username,self->nick,mute_until,(long long)time(nullptr),text.c_str());
+        if(mute_until==-1){
+            self->send_msg("【系统】你已被管理员永久禁言，无法发送消息\n");
+            return;
+        }
+        if(mute_until>0 && mute_until>(long long)time(nullptr)){
+            long long remain=mute_until-(long long)time(nullptr);
+            self->send_msg("【系统】你已被管理员禁言，剩余约 "+std::to_string(remain/60+1)+" 分钟，无法发送消息\n");
+            return;
+        }
+    }
 
         // ========== 朋友圈（个人动态，POST 协议） ==========
     if(text.rfind("POST|",0)==0){
@@ -2666,6 +3068,21 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
         self->send_msg("GUEST_PROFILE|"+p[0]+"|"+p[1]+"|"+p[2]+"|"+p[3]+"\n");
         return;}
 
+    // 聊天背景（跟账号走）：/bg <url> 保存；空则清除
+    if(strncmp(ln,"/bg ",4)==0){
+        std::string my=self->username?self->username:"";
+        if(my.empty()){self->send_msg("BG|ERR|请先登录\n");return;}
+        std::string url=std::string(ln+4);
+        while(!url.empty()&&(url.back()=='\r'||url.back()=='\n'||url.back()==' '))url.pop_back();
+        g_db.set_bg(my,url);
+        self->send_msg("BG|OK\n");
+        return;}
+    if(strncmp(ln,"BGGET",5)==0){
+        std::string my=self->username?self->username:"";
+        std::string bg=g_db.get_bg(my);
+        self->send_msg("MYBG|"+url_encode(bg)+"\n");
+        return;}
+
     if(strncmp(ln,"/name ",6)==0){
         char nn[64];strncpy(nn,ln+6,sizeof(nn)-1);nn[sizeof(nn)-1]='\0';
         size_t l=strlen(nn);
@@ -2750,66 +3167,112 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
         std::string tk=std::string(ln+7);
         size_t e=tk.find_first_of("\r\n");if(e!=std::string::npos)tk=tk.substr(0,e);
         std::string nick=g_db.nick_by_token(tk);
+        std::string uname=g_db.username_by_token(tk);
         if(nick.empty()){self->send_msg("LOGIN_BAD|会话无效，请重新登录\n");return;}
-        if(g_db.is_banned(nick)){self->send_msg("LOGIN_BAD|账号已被封禁\n");return;}
-        // 单点登录：若该账号已在线（另一台设备），先踢掉旧连接
-        auto sit=sess_map.find(nick);
-        if(sit!=sess_map.end()&&sit->second!=self&&sit->second->fd>=0){
-            ChatUser*old=sit->second;
-            old->send_msg("KICKED|你的账号已在另一台设备登录\n");
-            kill(old);
-        }
+        if(g_db.is_banned(uname)){self->send_msg("LOGIN_BAD|账号已被封禁\n");return;}
+        // 多设备同时在线：同一账号新连接不再踢旧连接（避免频繁跳登录）
         sess_map[nick]=self;
         strncpy(self->nick,nick.c_str(),sizeof(self->nick)-1);self->nick[sizeof(self->nick)-1]='\0';
+        strncpy(self->username,uname.c_str(),sizeof(self->username)-1);self->username[sizeof(self->username)-1]='\0';
         g_redis.user_online(self->nick);
         g_db.user_join(self->nick);
-        self->send_msg("LOGIN_OK|"+nick+"\n");
-        if(g_db.user_is_admin(nick))self->send_msg("ADMIN_OK|1\n");
+        // 禁言检查：允许登录，只提示（禁言只是不能发消息，不是不能登录）
+        long long mute_until=g_db.get_mute(uname);
+        if(mute_until>0 && mute_until>(long long)time(nullptr)){
+            long long remain=mute_until-(long long)time(nullptr);
+            long long mins=remain/60+1;
+            self->send_msg("LOGIN_OK|"+nick+"|"+uname+"\n");
+            if(g_db.user_is_admin(uname))self->send_msg("ADMIN_OK|1\n");
+            self->send_msg("【系统】你已被管理员禁言，剩余约 "+std::to_string(mins)+" 分钟，期间无法发送消息、图片、文件、视频、语音和私聊\n");
+            char note[256];snprintf(note,sizeof(note),"【系统】%s 进入聊天室（当前 %d 人在线）\n",self->nick,online_count());
+            broadcast(note);return;
+        }
+        self->send_msg("LOGIN_OK|"+nick+"|"+uname+"\n");
+        if(g_db.user_is_admin(uname))self->send_msg("ADMIN_OK|1\n");
         char note[256];snprintf(note,sizeof(note),"【系统】%s 进入聊天室（当前 %d 人在线）\n",self->nick,online_count());
         broadcast(note);return;}
 
     if(strncmp(ln,"/join ",6)==0){
-        char nm[64];strncpy(nm,ln+6,sizeof(nm)-1);nm[sizeof(nm)-1]='\0';
-        size_t l=strlen(nm);
-        while(l>0&&(nm[l-1]==' '||nm[l-1]=='\t'||nm[l-1]=='\r'||nm[l-1]=='\n'))nm[--l]='\0';
-        if(l==0)return;
-        if(g_db.is_banned(nm)){self->send_msg("【系统】账号已被封禁，无法进入\n");return;}
-        strncpy(self->nick,nm,sizeof(self->nick)-1);self->nick[sizeof(self->nick)-1]='\0';
-        // 用户上线，写入 Redis 和 SQLite
-        g_redis.user_online(self->nick);
-        g_db.user_join(self->nick);
-        char note[256];snprintf(note,sizeof(note),"【系统】%s 进入聊天室（当前 %d 人在线）\n",self->nick,online_count());
-        broadcast(note);return;}
+        // 游客通道已关闭：不注册不登录不允许上线（防止旧缓存页面/脚本以任意昵称混入）
+        self->send_msg("【系统】游客通道已关闭，请先注册并登录\n");
+        return;}
 
     // ---- 管理员命令 ----
     if(strncmp(ln,"/admin ",7)==0||strcmp(ln,"/admin")==0){
-        if(!g_db.user_is_admin(self->nick)){self->send_msg("【系统】无管理员权限\n");return;}
+        if(!g_db.user_is_admin(self->username)){self->send_msg("【系统】无管理员权限\n");return;}
         std::string cmd=std::string(ln+7);
         while(!cmd.empty()&&(cmd.back()=='\n'||cmd.back()=='\r'||cmd.back()==' '||cmd.back()=='\t'))cmd.pop_back();
-        size_t st0=cmd.find_first_not_of(" \t");if(st0==std::string::npos){self->send_msg("【系统】用法: /admin kick 昵称 | ban 昵称 | unban 昵称 | recall 消息ID | broadcast 内容 | users | clear\n");return;}
+        size_t st0=cmd.find_first_not_of(" \t");if(st0==std::string::npos){self->send_msg("【系统】用法: /admin kick 昵称 | ban 昵称 | unban 昵称 | mute 昵称 分钟 | unmute 昵称 | recall 消息ID | delmsg 消息ID | delpost 动态ID | cleardate YYYY-MM-DD | setadmin 昵称 | unsetadmin 昵称 | broadcast 内容 | users | clear\n");return;}
         cmd=cmd.substr(st0);
         if(cmd.rfind("kick ",0)==0){
             std::string who=cmd.substr(5);
+            if(who=="admin"&&std::string(self->username)!="admin"){self->send_msg("【系统】不能操作超级管理员\n");return;}
             ChatUser*t=find_user(who);
+            if(!t)t=find_user_by_username(g_db.resolve_user(who));
             if(!t){self->send_msg("【系统】用户 "+who+" 不在线\n");return;}
-            t->send_msg("【系统】你已被管理员踢出聊天室\n");
+            t->send_msg("LOGIN_BAD|你已被管理员踢出聊天室\n");
             std::string note="【系统】管理员已将 "+who+" 踢出聊天室\n";
             broadcast(note);save_hist(note);
             kill(t);
             return;}
         if(cmd.rfind("ban ",0)==0){
-            std::string who=cmd.substr(4);
-            if(who==self->nick){self->send_msg("【系统】不能封禁自己\n");return;}
-            g_db.set_ban(who,1);
+            // /admin ban 昵称 [分钟数]，不传分钟数=永久封禁
+            std::string rest=cmd.substr(4);
+            size_t sp=rest.find_first_of(" \t");
+            std::string who; int mins=-1;  // -1 表示永久封禁
+            if(sp==std::string::npos){ who=rest; }
+            else { who=rest.substr(0,sp); mins=atoi(rest.c_str()+sp+1); if(mins<1) mins=-1; }
+            if(who=="admin"&&std::string(self->username)!="admin"){self->send_msg("【系统】不能操作超级管理员\n");return;}
+            if(who==self->nick||who==self->username){self->send_msg("【系统】不能封禁自己\n");return;}
+            std::string uname=g_db.resolve_user(who);
+            if(uname.empty()){self->send_msg("【系统】用户 "+who+" 不存在（支持昵称或用户名）\n");return;}
+            if(uname=="admin"&&std::string(self->username)!="admin"){self->send_msg("【系统】不能操作超级管理员\n");return;}
+            g_db.set_ban(uname,mins);
             ChatUser*t=find_user(who);
-            if(t){t->send_msg("【系统】你已被管理员封禁\n");kill(t);}
-            std::string note="【系统】管理员已将 "+who+" 封禁\n";
+            if(!t)t=find_user_by_username(uname);
+            std::string dur = (mins==-1) ? "永久" : (std::to_string(mins)+"分钟");
+            if(t){t->send_msg("LOGIN_BAD|你已被管理员封禁 "+dur+"\n");kill(t);}
+            std::string note="【系统】管理员已将 "+who+" 封禁 "+dur+"\n";
             broadcast(note);save_hist(note);
             return;}
         if(cmd.rfind("unban ",0)==0){
             std::string who=cmd.substr(6);
-            g_db.set_ban(who,0);
+            std::string uname=g_db.resolve_user(who);
+            if(!uname.empty())g_db.set_ban(uname,0);
+            else g_db.set_ban(who,0);
             self->send_msg("【系统】已解封 "+who+"\n");
+            return;}
+        if(cmd.rfind("mute ",0)==0){
+            // /admin mute 昵称 [分钟数]，不传分钟数=永久禁言
+            std::string rest=cmd.substr(5);
+            size_t sp=rest.find_first_of(" \t");
+            std::string who; int mins=-1;  // -1 表示永久禁言
+            if(sp==std::string::npos){ who=rest; }
+            else { who=rest.substr(0,sp); mins=atoi(rest.c_str()+sp+1); if(mins<1) mins=-1; }
+            if(who=="admin"&&std::string(self->username)!="admin"){self->send_msg("【系统】不能操作超级管理员\n");return;}
+            if(who==self->nick||who==self->username){self->send_msg("【系统】不能禁言自己\n");return;}
+            std::string uname=g_db.resolve_user(who);
+            fprintf(stderr,"[ADMIN-MUTE] who=%s resolved_uname=%s mins=%d\n",who.c_str(),uname.c_str(),mins);
+            if(uname.empty()){self->send_msg("【系统】用户 "+who+" 不存在（支持昵称或用户名）\n");return;}
+            if(uname=="admin"&&std::string(self->username)!="admin"){self->send_msg("【系统】不能操作超级管理员\n");return;}
+            g_db.set_mute(uname,mins);
+            ChatUser*t=find_user(who);
+            if(!t)t=find_user_by_username(uname);
+            std::string dur = (mins==-1) ? "永久" : (std::to_string(mins)+"分钟");
+            if(t)t->send_msg("【系统】你已被管理员禁言 "+dur+"\n");
+            std::string note="【系统】管理员已将 "+who+" 禁言 "+dur+"\n";
+            broadcast(note);save_hist(note);
+            self->send_msg("【系统】已禁言 "+who+" "+dur+"\n");
+            return;}
+        if(cmd.rfind("unmute ",0)==0){
+            std::string who=cmd.substr(7);
+            std::string uname=g_db.resolve_user(who);
+            if(!uname.empty())g_db.set_mute(uname,0);
+            else g_db.set_mute(who,0);
+            ChatUser*t=find_user(who);
+            if(!t)t=find_user_by_username(uname.empty()?who:uname);
+            if(t)t->send_msg("【系统】管理员已解除你的禁言\n");
+            self->send_msg("【系统】已解除 "+who+" 的禁言\n");
             return;}
         if(cmd.rfind("recall ",0)==0){
             int mid=atoi(cmd.c_str()+7);
@@ -2823,6 +3286,84 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
             std::string proto="RECALL|"+std::to_string(mid)+"|管理员\n";
             broadcast(proto);
             return;}
+        if(cmd.rfind("delmsg ",0)==0){
+            // /admin delmsg 消息ID —— 管理员彻底删除一条消息（含历史记录和数据库）
+            int mid=atoi(cmd.c_str()+7);
+            bool found=false;
+            auto it=msg_index.find(mid);
+            if(it!=msg_index.end()){
+                std::string full=it->second.second;
+                msg_index.erase(it);
+                recent_msg_ids.erase(std::remove(recent_msg_ids.begin(),recent_msg_ids.end(),mid),recent_msg_ids.end());
+                for(auto hit=hist.begin();hit!=hist.end();++hit){if(hit->second==full){hist.erase(hit);break;}}
+                rewrite_hist();
+                // 从 Redis 缓存删除
+                if(g_redis.is_connected()) g_redis.remove_message(full);
+                found=true;
+            }
+            // 从数据库删除
+            bool db_ok = g_db.delete_message(mid);
+            // 只要内存或数据库删除成功，就广播 MSG_DEL（历史消息可能不在 msg_index 里）
+            if(found || db_ok){
+                std::string proto="MSG_DEL|"+std::to_string(mid)+"\n";
+                broadcast(proto);
+                self->send_msg("【系统】已删除消息 #"+std::to_string(mid)+"\n");
+            } else {
+                self->send_msg("【系统】消息 #"+std::to_string(mid)+" 不存在或已删除\n");
+            }
+            return;}
+        if(cmd.rfind("delpost ",0)==0){
+            // /admin delpost 动态ID —— 管理员删除任意用户的朋友圈动态
+            long long pid=atoll(cmd.c_str()+8);
+            bool ok=g_db.del_post_admin(pid);
+            if(ok){
+                self->send_msg("【系统】已删除动态 #"+std::to_string(pid)+"\n");
+                broadcast("POST_DEL|"+std::to_string(pid)+"\n");
+            } else {
+                self->send_msg("【系统】动态 #"+std::to_string(pid)+" 不存在\n");
+            }
+            return;}
+        if(cmd.rfind("cleardate ",0)==0){
+            // /admin cleardate YYYY-MM-DD —— 删除某天的所有聊天记录
+            std::string date=cmd.substr(10);
+            // 简单校验日期格式
+            if(date.size()!=10 || date[4]!='-' || date[7]!='-'){
+                self->send_msg("【系统】日期格式应为 YYYY-MM-DD，例如 2026-09-01\n");return;
+            }
+            int cnt=g_db.clear_messages_by_date(date);
+            // 同时清除内存中该日期的历史记录
+            time_t now=time(nullptr);
+            std::vector<time_t>to_del;
+            for(auto&h:hist){
+                struct tm*tm=localtime(&h.first);
+                char buf[16];strftime(buf,sizeof(buf),"%Y-%m-%d",tm);
+                if(std::string(buf)==date)to_del.push_back(h.first);
+            }
+            for(auto t:to_del) hist.erase(std::remove_if(hist.begin(),hist.end(),[&](auto&p){return p.first==t;}),hist.end());
+            rewrite_hist();
+            self->send_msg("【系统】已删除 "+date+" 的 "+std::to_string(cnt)+" 条聊天记录\n");
+            broadcast("CLEAR_DATE|"+date+"|"+std::to_string(cnt)+"\n");
+            return;}
+        if(cmd.rfind("setadmin ",0)==0){
+            // /admin setadmin 昵称 —— 设为管理员（仅超级管理员）
+            if(std::string(self->username)!="admin"){self->send_msg("【系统】仅超级管理员可设置管理员\n");return;}
+            std::string who=cmd.substr(9);
+            if(who==self->username){self->send_msg("【系统】你已经是管理员\n");return;}
+            g_db.set_admin(who,1);
+            ChatUser*t=find_user_by_username(who);
+            if(t){t->send_msg("ADMIN_OK|1\n");t->send_msg("【系统】你已被设为管理员\n");}
+            self->send_msg("【系统】已将 "+who+" 设为管理员\n");
+            return;}
+        if(cmd.rfind("unsetadmin ",0)==0){
+            // /admin unsetadmin 昵称 —— 取消管理员（仅超级管理员）
+            if(std::string(self->username)!="admin"){self->send_msg("【系统】仅超级管理员可取消管理员\n");return;}
+            std::string who=cmd.substr(11);
+            if(who==self->username){self->send_msg("【系统】不能取消自己的管理员权限\n");return;}
+            g_db.set_admin(who,0);
+            ChatUser*t=find_user_by_username(who);
+            if(t)t->send_msg("【系统】你的管理员权限已被取消\n");
+            self->send_msg("【系统】已取消 "+who+" 的管理员权限\n");
+            return;}
         if(cmd.rfind("broadcast ",0)==0){
             std::string msg=cmd.substr(10);
             if(msg.empty()){self->send_msg("【系统】公告内容不能为空\n");return;}
@@ -2834,7 +3375,12 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
             std::string out="=== 注册用户（"+std::to_string(us.size())+"）===\n";
             for(auto&u:us){
                 size_t p1=u.find('|');std::string nm=u.substr(0,p1);
-                bool online=find_user(nm)!=nullptr;
+                bool online=find_user_by_username(nm)!=nullptr;
+                if(!online){
+                    // username 查不到再按 nick 查（兼容匿名用户）
+                    std::string nick_by_uname=g_db.get_nick_by_username(nm);
+                    if(!nick_by_uname.empty())online=find_user(nick_by_uname)!=nullptr;
+                }
                 out+="  "+u+"|"+(online?"在线":"离线")+"\n";}
             self->send_msg(out);
             return;}
@@ -2862,10 +3408,10 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
         return;}
 
     if(strcmp(ln,"/list")==0){
-        // 从内存读取当前连接（最准确），加锁保护
+        // 从内存读取当前连接（最准确），加锁保护；只显示已登录用户（未登录连接 nick 为空，不展示）
         std::lock_guard<std::mutex> hs_lk(g_hs_mtx);
         std::string out="=== 在线用户（共 "+std::to_string(online_count())+" 人）===\n";
-        for(auto&c:hs){auto*u=(ChatUser*)c.get();if(u->is_chat()&&u->fd>=0)
+        for(auto&c:hs){auto*u=(ChatUser*)c.get();if(u->is_chat()&&u->fd>=0&&u->nick[0]!='\0')
             out+="  "+std::string(u->nick)+" (fd="+std::to_string(u->fd)+")\n";}
         self->send_msg(out);return;}
     if(strncmp(ln,"/recall",7)==0||strncmp(ln,"/撤回",3)==0){
@@ -2875,7 +3421,37 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
         else recall_by_id(self,atoi(rest));
         return;}
 
+    // ===== WebRTC 信令转发 =====
+    if(strncmp(ln,"/webrtc ",8)==0){
+        std::string rest = text.substr(8);
+        while(!rest.empty()&&(rest.back()=='\r'||rest.back()=='\n'))rest.pop_back();
+        size_t sp1 = rest.find(' ');
+        if(sp1==std::string::npos){ self->send_msg("【系统】WebRTC信令格式错误\n"); return; }
+        std::string type = rest.substr(0, sp1);
+        size_t sp2 = rest.find(' ', sp1+1);
+        std::string target, content;
+        if(sp2==std::string::npos){
+            target = rest.substr(sp1+1);
+            content = "";
+        } else {
+            target = rest.substr(sp1+1, sp2-sp1-1);
+            content = rest.substr(sp2+1);
+        }
+        ChatUser* t = find_user_by_username(target);
+        if(!t) t = find_user(target);
+        if(t){
+            std::string sig = "WEBRTC|" + type + "|" + self->username + "|" + content + "\n";
+            t->send_msg(sig);
+            fprintf(stderr,"[WEBRTC] %s -> %s type=%s len=%d\n",
+                self->username, target.c_str(), type.c_str(), (int)content.size());
+        } else {
+            self->send_msg("WEBRTC|error|system|用户不在线\n");
+        }
+        return;
+    }
+
     if(strncmp(ln,"/img ",5)==0){
+        if(g_db.get_mute(self->username)>(long long)time(nullptr)){self->send_msg("【系统】你已被禁言，无法发送图片\n");return;}
         std::string url=text.substr(5);
         while(!url.empty()&&(url.back()=='\r'||url.back()=='\n'||url.back()==' '))url.pop_back();
         if(url.rfind("/uploads/",0)!=0||url.find("..")!=std::string::npos){
@@ -2884,6 +3460,7 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
         int mid=record_msg(self->nick,out);
         save_hist(out);broadcast_msg(mid,out);return;}
     if(strncmp(ln,"/file ",6)==0){
+        if(g_db.get_mute(self->username)>(long long)time(nullptr)){self->send_msg("【系统】你已被禁言，无法发送文件\n");return;}
         std::string rest=text.substr(6);
         size_t sp=rest.find(' ');
         if(sp==std::string::npos){self->send_msg("【系统】文件格式错误\n");return;}
@@ -2896,6 +3473,7 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
         int mid=record_msg(self->nick,out);
         save_hist(out);broadcast_msg(mid,out);return;}
     if(strncmp(ln,"/video ",7)==0){
+        if(g_db.get_mute(self->username)>(long long)time(nullptr)){self->send_msg("【系统】你已被禁言，无法发送视频\n");return;}
         std::string rest=text.substr(7);
         size_t sp=rest.find(' ');
         if(sp==std::string::npos){self->send_msg("【系统】视频格式错误\n");return;}
@@ -2908,6 +3486,7 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
         int mid=record_msg(self->nick,out);
         save_hist(out);broadcast_msg(mid,out);return;}
     if(strncmp(ln,"/audio ",7)==0){
+        if(g_db.get_mute(self->username)>(long long)time(nullptr)){self->send_msg("【系统】你已被禁言，无法发送语音\n");return;}
         std::string rest=text.substr(7);
         size_t sp=rest.find(' ');
         if(sp==std::string::npos){self->send_msg("【系统】语音格式错误\n");return;}
@@ -2930,7 +3509,133 @@ void Reactor::handle_msg(ChatUser*self,const std::string&text){
         avatars[self->nick]=url;save_avatars();g_redis.set_avatar(self->nick,url);g_db.set_avatar(self->nick,url);broadcast_avatar(self->nick,url);
         self->send_msg("【系统】头像已更新\n");return;}
 
+    // ===== 好友系统 =====
+    if(strncmp(ln,"/friend ",8)==0){
+        std::string rest=text.substr(8);
+        while(!rest.empty()&&(rest.back()=='\r'||rest.back()=='\n'))rest.pop_back();
+        size_t sp=rest.find(' ');
+        std::string action=sp==std::string::npos?rest:rest.substr(0,sp);
+        std::string arg=sp==std::string::npos?"":rest.substr(sp+1);
+        std::string my=self->username?self->username:"";
+        if(action=="add"){
+            if(arg.empty()){self->send_msg("【系统】用法: /friend add 用户名\n");return;}
+            std::string target=arg;
+            // 支持用户名或昵称添加
+            std::string uname=g_db.nick_by_username(target).empty()?g_db.get_username(target):target;
+            if(uname.empty()){self->send_msg("【系统】用户不存在: "+target+"\n");return;}
+            if(uname==my){self->send_msg("【系统】不能添加自己为好友\n");return;}
+            int rc=g_db.add_friend_request(my,uname);
+            if(rc==2){self->send_msg("【系统】你们已经是好友了\n");return;}
+            if(rc==1){self->send_msg("【系统】申请已发出，等待对方同意\n");return;}
+            if(rc==3){self->send_msg("【系统】用户不存在\n");return;}
+            self->send_msg("【系统】好友申请已发送给 "+g_db.nick_by_username(uname)+"\n");
+            ChatUser*tu=find_user_by_username(uname);
+            if(tu)tu->send_msg("FRIENDREQ|"+my+"|"+url_encode(self->nick)+"\n");
+            return;}
+        if(action=="accept"){
+            if(arg.empty()){self->send_msg("【系统】用法: /friend accept 用户名\n");return;}
+            std::string uname=g_db.nick_by_username(arg).empty()?g_db.get_username(arg):arg;
+            if(uname.empty()){self->send_msg("【系统】用户不存在\n");return;}
+            int rc=g_db.handle_friend_request(my,uname,true);
+            if(rc==1){self->send_msg("【系统】没有来自该用户的好友申请\n");return;}
+            self->send_msg("【系统】已同意 "+g_db.nick_by_username(uname)+" 的好友申请\n");
+            ChatUser*tu=find_user_by_username(uname);
+            if(tu)tu->send_msg("FRIENDOK|"+my+"|"+url_encode(self->nick)+"\n");
+            self->send_msg("FRIENDLIST_REFRESH\n");
+            return;}
+        if(action=="reject"){
+            if(arg.empty()){self->send_msg("【系统】用法: /friend reject 用户名\n");return;}
+            std::string uname=g_db.nick_by_username(arg).empty()?g_db.get_username(arg):arg;
+            g_db.handle_friend_request(my,uname,false);
+            self->send_msg("【系统】已拒绝该好友申请\n");
+            self->send_msg("FRIENDLIST_REFRESH\n");
+            return;}
+        if(action=="list"){
+            self->send_msg("FRIENDLIST|"+g_db.get_friends(my)+"\n");
+            return;}
+        if(action=="reqs"){
+            self->send_msg("FRIENDREQS|"+g_db.get_friend_requests(my)+"\n");
+            return;}
+        if(action=="del"){
+            if(arg.empty()){self->send_msg("【系统】用法: /friend del 用户名\n");return;}
+            std::string uname=g_db.nick_by_username(arg).empty()?g_db.get_username(arg):arg;
+            if(uname.empty()){self->send_msg("【系统】用户不存在\n");return;}
+            g_db.del_friend(my,uname);
+            self->send_msg("【系统】已删除好友 "+g_db.nick_by_username(uname)+"\n");
+            ChatUser*tu=find_user_by_username(uname);
+            if(tu)tu->send_msg("FRIENDDEL|"+my+"\n");
+            self->send_msg("FRIENDLIST_REFRESH\n");
+            return;}
+        self->send_msg("【系统】好友命令: add/accept/reject/list/reqs/del\n");
+        return;}
+    // ===== 单聊（微信式会话） =====
+    if(strncmp(ln,"/pm ",4)==0){
+        if(g_db.get_mute(self->username)>(long long)time(nullptr)){self->send_msg("【系统】你已被禁言，无法发送单聊\n");return;}
+        std::string rest=text.substr(4);
+        size_t sp=rest.find(' ');
+        if(sp==std::string::npos){self->send_msg("【系统】用法: /pm 用户名 消息\n");return;}
+        std::string uname=rest.substr(0,sp);
+        std::string msg=rest.substr(sp+1);
+        while(!msg.empty()&&(msg.back()=='\r'||msg.back()=='\n'))msg.pop_back();
+        if(msg.empty()){self->send_msg("【系统】消息不能为空\n");return;}
+        std::string my=self->username?self->username:"";
+        if(uname==my){self->send_msg("【系统】不能给自己发消息\n");return;}
+        if(!g_db.is_friend(my,uname)){self->send_msg("【系统】对方不是你的好友，请先添加好友\n");return;}
+        long long mid=g_db.add_pm(my,uname,msg);
+        if(mid<=0){self->send_msg("【系统】消息发送失败\n");return;}
+        std::string tnow=std::to_string((long long)time(nullptr));
+        ChatUser*tu=find_user_by_username(uname);
+        if(tu)tu->send_msg("PM|"+my+"|"+url_encode(self->nick)+"|"+std::to_string(mid)+"|"+tnow+"|"+url_encode(msg)+"\n");
+        self->send_msg("PMSENT|"+uname+"|"+g_db.nick_by_username(uname)+"|"+std::to_string(mid)+"|"+tnow+"|"+url_encode(msg)+"\n");
+        return;}
+    // 游戏页私聊邀请：PMINVITE|登录token|目标用户名|消息（游戏页匿名连接无法直接发/pm，由服务器代发）
+    if(strncmp(ln,"PMINVITE|",9)==0){
+        std::string rest=ln+9;
+        size_t p1=rest.find('|');
+        if(p1==std::string::npos){self->send_msg("PMINVITE|err|参数错误\n");return;}
+        std::string tk=rest.substr(0,p1);
+        std::string rest2=rest.substr(p1+1);
+        size_t p2=rest2.find('|');
+        if(p2==std::string::npos){self->send_msg("PMINVITE|err|参数错误\n");return;}
+        std::string uname=rest2.substr(0,p2);
+        std::string msg=rest2.substr(p2+1);
+        while(!msg.empty()&&(msg.back()=='\r'||msg.back()=='\n'))msg.pop_back();
+        if(msg.empty()){self->send_msg("PMINVITE|err|消息为空\n");return;}
+        std::string my=g_db.username_by_token(tk);
+        std::string mynick=g_db.nick_by_token(tk);
+        if(my.empty()){self->send_msg("PMINVITE|err|登录失效，请重新登录聊天室\n");return;}
+        if(g_db.get_mute(my)>(long long)time(nullptr)){self->send_msg("PMINVITE|err|你已被禁言，无法发送\n");return;}
+        if(uname==my){self->send_msg("PMINVITE|err|不能发给自己\n");return;}
+        if(!g_db.is_friend(my,uname)){self->send_msg("PMINVITE|err|对方不是你的好友，请先添加好友\n");return;}
+        long long mid=g_db.add_pm(my,uname,msg);
+        if(mid<=0){self->send_msg("PMINVITE|err|发送失败，请重试\n");return;}
+        std::string tnow=std::to_string((long long)time(nullptr));
+        ChatUser*tu=find_user_by_username(uname);
+        if(tu)tu->send_msg("PM|"+my+"|"+url_encode(mynick)+"|"+std::to_string(mid)+"|"+tnow+"|"+url_encode(msg)+"\n");
+        self->send_msg("PMINVITE|ok|"+uname+"|"+g_db.nick_by_username(uname)+"\n");
+        return;}
+    if(strncmp(ln,"/pm_hist ",9)==0){
+        std::string rest=text.substr(9);
+        size_t sp=rest.find(' ');
+        std::string uname=sp==std::string::npos?rest:rest.substr(0,sp);
+        int limit=50;
+        if(sp!=std::string::npos){limit=atoi(rest.substr(sp+1).c_str());if(limit<=0||limit>200)limit=50;}
+        std::string my=self->username?self->username:"";
+        self->send_msg("PMHIST|"+uname+"|"+url_encode(g_db.nick_by_username(uname))+"|"+g_db.get_pm_history(my,uname,limit)+"\n");
+        g_db.mark_pm_read(my,uname);
+        return;}
+    if(strncmp(ln,"/convos",7)==0){
+        std::string my=self->username?self->username:"";
+        self->send_msg("CONVOS|"+g_db.get_convos(my)+"\n");
+        return;}
+    if(strncmp(ln,"/pm_read ",9)==0){
+        std::string uname=text.substr(9);
+        while(!uname.empty()&&(uname.back()=='\r'||uname.back()=='\n'))uname.pop_back();
+        std::string my=self->username?self->username:"";
+        g_db.mark_pm_read(my,uname);
+        return;}
     if(strncmp(ln,"/to ",4)==0){
+        if(g_db.get_mute(self->username)>(long long)time(nullptr)){self->send_msg("【系统】你已被禁言，无法发送私聊\n");return;}
         const char*rest=ln+4;const char*sp=strchr(rest,' ');
         if(!sp){self->send_msg("【系统】用法: /to 昵称 消息\n");return;}
         std::string tn(rest,sp-rest);std::string msg(sp+1);
@@ -2982,7 +3687,8 @@ public:
     size_t body_offset=0,expected_body=0;bool header_done=false;
 
     WsClient(int c,Reactor*r_,const std::string&rt){fd=c;r=r_;root=rt;rbuf.reserve(WS_BUF);
-        snprintf(nick,sizeof(nick),"user%d",fd);}
+        // 未登录连接不设置默认昵称（避免以 userN 混入在线列表）
+        nick[0]='\0';}
 
     void send_raw(const char*d,int l){if(fd<0)return;wbuf.append(d,l);flush();}
     void flush(){
@@ -3315,6 +4021,8 @@ int main(int argc,char*argv[]){
     Reactor reactor;
     // 连接 Redis（失败时降级为内存缓存）
     g_redis.connect();
+    // 服务器启动时清空在线集合：防止上次 pkill 强杀留下的“幽灵在线”残留
+    {redisReply* r=g_redis.command("DEL chat:online_users"); if(r)freeReplyObject(r);}
     // 连接 SQLite（持久化存储）
     g_db.connect("chatroom.db");
     // 从 SQLite 加载头像到内存
@@ -3332,9 +4040,10 @@ int main(int argc,char*argv[]){
     if(wa.fd<0){std::cerr<<port<<" 端口失败\n";return 1;}
     reactor.reg(&wa,EPOLLIN);
 
-    TelnetAcceptor ta(&reactor, port + 1);
-    if(ta.fd<0){std::cerr<<(port + 1)<<" 端口失败\n";return 1;}
-    reactor.reg(&ta,EPOLLIN);
+    // Telnet 调试端口已关闭：防止公网扫描器/残留连接以 userN 混入在线列表（8889 端口不再监听）
+    // TelnetAcceptor ta(&reactor, port + 1);
+    // if(ta.fd<0){std::cerr<<(port + 1)<<" 端口失败\n";return 1;}
+    // reactor.reg(&ta,EPOLLIN);
 
     HeartbeatTimer hb;
     if(hb.start(&reactor,30))reactor.reg(&hb,EPOLLIN);
