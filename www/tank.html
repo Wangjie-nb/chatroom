@@ -629,10 +629,16 @@ function connect() {
   };
   ws.onmessage = e => {
     let d = e.data; d = d.replace(/\n$/, '');
+    if (d.indexOf('PMINVITE|') === 0) {
+      const _ps = d.split('|');
+      if (_ps[1] === 'ok') toast('✅ 邀请已发送给 ' + _ps[2] + '，等待对方加入…');
+      else if (_ps[1] === 'err') toast('⚠️ 邀请发送失败：' + (_ps[2] || '未知原因') + '，可点「发邀请到聊天室」');
+      return;
+    }
     if (d.indexOf('TN|init|') === 0) { const p = d.slice(8).split('|'); applyMap(p[0]); score = +p[1]; lives = +p[2]; started = true; over = false; $('score').textContent = score; $('lives').textContent = lives; draw(); }
     else if (d.indexOf('TN|state|') === 0) { const p = d.slice(9).split('|'); applySolo(p[0], p[1], p[2], p[3], p[4]); }
     else if (d.indexOf('TN|over|') === 0) { const p = d.slice(8).split('|'); soloOver(p[0], p[1]); }
-    else if (d.indexOf('TN|created|') === 0) { roomCode = d.slice(11); try { localStorage.setItem('tn_pvp', JSON.stringify({ code: roomCode, role: 1 })); } catch (e) {} roomWaitShow('a', 0, 0); }
+    else if (d.indexOf('TN|created|') === 0) { roomCode = d.slice(11); try { localStorage.setItem('tn_pvp', JSON.stringify({ code: roomCode, role: 1 })); } catch (e) {} roomWaitShow('a', 0, 0); try { if (sessionStorage.getItem('pmInviteTarget')) { var _link = location.origin + '/tank.html?room=' + roomCode; var _msg = '【游戏邀请】🚗 坦克大战房间 ' + roomCode + '，点链接进入对局：' + _link; var _tk = sessionStorage.getItem('pmAuthToken') || ''; if (_tk && ws && ws.readyState === 1) { ws.send('PMINVITE|' + _tk + '|' + sessionStorage.getItem('pmInviteTarget') + '|' + _msg); toast('📨 正在发送邀请给好友…'); } } } catch (e) {} }
     else if (d.indexOf('TN|joined|') === 0) { const p = d.slice(10).split('|'); roomCode = p[0]; try { localStorage.setItem('tn_pvp', JSON.stringify({ code: roomCode, role: p[1] === 'a' ? 1 : 2 })); } catch (e) {} roomWaitShow(p[1], +p[2], +p[3]); }
     else if (d.indexOf('TN|roomstate|') === 0) {
       const p = d.slice(13).split('|');

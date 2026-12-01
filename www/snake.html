@@ -471,6 +471,12 @@
     };
       ws.onmessage = e => {
         let d = e.data; d = d.replace(/\n$/, '');
+        if (d.indexOf('PMINVITE|') === 0) {
+          const _ps = d.split('|');
+          if (_ps[1] === 'ok') toast('✅ 邀请已发送给 ' + _ps[2] + '，等待对方加入…');
+          else if (_ps[1] === 'err') toast('⚠️ 邀请发送失败：' + (_ps[2] || '未知原因') + '，可点「发邀请到聊天室」');
+          return;
+        }
         if (d.indexOf('SNK|init|') === 0) { const p = d.slice(9).split('|'); applySolo(p[0], p[1], p[2]); }
         else if (d.indexOf('SNK|state|') === 0) { const p = d.slice(10).split('|'); if (p.length >= 3) applySolo(p[0], p[1], p[2]); }
         else if (d.indexOf('SNK|over|') === 0) { soloOver(+d.slice(9)); }
@@ -478,6 +484,18 @@
           roomCode = d.slice(12); $('roomCode').textContent = roomCode;
           roomWaitShow('a', 0, 0);
           toast('房间已创建，等待好友加入…');
+          // 私聊邀请模式：创建成功后留在房间，由服务器直接发私聊邀请
+          try{
+            if(sessionStorage.getItem('pmInviteTarget')){
+              var _link=location.origin+'/snake.html?room='+roomCode;
+              var _msg='【游戏邀请】🐍 贪吃蛇房间 '+roomCode+'，点链接进入对局：'+_link;
+              var _tk=sessionStorage.getItem('pmAuthToken')||'';
+              if(_tk&&ws&&ws.readyState===1){
+                ws.send('PMINVITE|'+_tk+'|'+sessionStorage.getItem('pmInviteTarget')+'|'+_msg);
+                toast('📨 正在发送邀请给好友…');
+              }
+            }
+          }catch(e){}
         }
         else if (d === 'SNK|noroom') { toast('房间不存在'); }
         else if (d === 'SNK|full') { toast('房间已满'); }

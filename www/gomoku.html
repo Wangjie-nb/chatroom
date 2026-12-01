@@ -363,11 +363,30 @@
   // ---- 消息处理 ----
   function handleMsg(d){
     d=d.replace(/[\r\n]+$/,'');
+    if(d.indexOf('PMINVITE|')===0){
+      var _ps=d.split('|');
+      if(_ps[1]==='ok'){ setStatus('✅ 邀请已发送给 '+_ps[2]+'，等待对方加入…'); }
+      else if(_ps[1]==='err'){ setStatus('⚠️ 邀请发送失败：'+(_ps[2]||'未知原因')+'，可点「发邀请到聊天室」'); }
+      return;
+    }
     if(d.indexOf('G5|')!==0)return;
     if(d.indexOf('G5|created|')===0){
       gameMode='wait';myRoomCode=d.split('|')[2];mySide='b';bReady=0;wReady=0;
       setStatus('🎮 房间 '+myRoomCode+' · 等待对方加入，双方准备后开始');
-      showReady(myRoomCode);return;
+      showReady(myRoomCode);
+      // 私聊邀请模式：创建成功后留在房间，由服务器直接发私聊邀请
+      try{
+        if(sessionStorage.getItem('pmInviteTarget')){
+          var _link=location.origin+'/gomoku.html?room='+myRoomCode;
+          var _msg='【游戏邀请】🎱 五子棋房间 '+myRoomCode+'，点链接进入对局：'+_link;
+          var _tk=sessionStorage.getItem('pmAuthToken')||'';
+          if(_tk&&ws&&ws.readyState===1){
+            ws.send('PMINVITE|'+_tk+'|'+sessionStorage.getItem('pmInviteTarget')+'|'+_msg);
+            setStatus('📨 正在发送邀请给好友…');
+          }
+        }
+      }catch(e){}
+      return;
     }
     if(d.indexOf('G5|joined|')===0){
       var jp=d.split('|');

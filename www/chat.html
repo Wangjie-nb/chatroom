@@ -6,6 +6,12 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
+  <link rel="manifest" href="/manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="熊出没">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <title>🐻 熊出没聊天室</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0 }
@@ -80,8 +86,44 @@
     }
     .fav-pick:active { transform: scale(.9) }
     body.favmode .fav-pick { display: flex }
-    body.favmode .msg { -webkit-user-select: none; user-select: none }
+    body.favmode .msg {
+      -webkit-user-select: none; user-select: none;
+      border: 1.5px dashed #ffb74d;
+      border-radius: 14px;
+      padding: 4px 6px;
+      margin-bottom: .6rem;
+      background: rgba(255, 183, 77, 0.06);
+    }
+    body.favmode .msg.me {
+      border-color: #ff9800;
+      background: rgba(255, 152, 0, 0.08);
+    }
     .msg.me .fav-pick { right: auto; left: -4px }
+    /* 管理员删除模式：每条消息旁的 🗑 删除按钮 */
+    .del-pick {
+      position: absolute; top: -10px; right: 20px; z-index: 20;
+      display: none; align-items: center; justify-content: center;
+      width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff;
+      background: linear-gradient(135deg,#e53935,#ef5350); color: #fff; font-size: .9rem; cursor: pointer;
+      box-shadow: 0 2px 10px rgba(229,57,53,.5); line-height: 1; padding: 0
+    }
+    .del-pick:active { transform: scale(.9) }
+    body.delmode .del-pick { display: flex }
+    body.delmode .msg {
+      -webkit-user-select: none; user-select: none;
+      border: 1.5px dashed #ef5350;
+      border-radius: 14px;
+      padding: 4px 6px;
+      margin-bottom: .6rem;
+      background: rgba(239, 83, 80, 0.06);
+    }
+    body.delmode .msg.me {
+      border-color: #e53935;
+      background: rgba(229, 57, 53, 0.08);
+    }
+    .msg.me .del-pick { right: auto; left: 20px }
+    #bDelMode { font-size: 1.05rem }
+    #bDelMode.on { background: linear-gradient(135deg,#e53935,#ef5350); box-shadow: 0 2px 10px rgba(229,57,53,.5) }
     /* 顶部收藏模式按键 */
     #bFavMode { font-size: 1.05rem }
     #bFavMode.on { background: linear-gradient(135deg,#ff9800,#ffb74d); box-shadow: 0 2px 10px rgba(255,152,0,.5) }
@@ -331,7 +373,7 @@
       background:rgba(255,255,255,.22);color:#fff;padding:6px 12px;flex:none;
     }
     #bLogout:hover{background:rgba(255,255,255,.38)}
-    #loginModal{position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;padding:16px;
+    #loginModal{position:fixed;inset:0;z-index:220;display:none;align-items:center;justify-content:center;padding:16px;
       background:linear-gradient(180deg,#2e7d32 0%,#388e3c 18%,#66bb6a 45%,#a5d6a7 72%,#c8e6c9 88%,#e3f2fd 100%);overflow:hidden}
     #loginModal.open{display:flex}
     .lm-deco{position:absolute;font-size:6.5rem;opacity:.3;pointer-events:none;filter:blur(.5px);animation:lmFloat 5s ease-in-out infinite}
@@ -380,6 +422,79 @@
     .am-mini{font-size:.72rem;padding:3px 8px;border-radius:8px;border:none;cursor:pointer;background:#ffcc80;color:#e65100;font-weight:600}
     .am-row{display:flex;gap:.4rem;flex-wrap:wrap}
     .am-row input{flex:1;min-width:80px;padding:8px 10px;border:2px solid #ffe0b2;border-radius:10px;font-size:.86rem;outline:none;background:#fffaf0}
+    /* ===== 微信模式 ===== */
+    .wx-badge{position:absolute;top:-6px;right:-8px;background:#fa5151;color:#fff;font-size:.62rem;font-weight:700;
+      border-radius:999px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 4px}
+    #wxModal{position:fixed;inset:0;z-index:215;display:none;align-items:center;justify-content:center;padding:12px;
+      background:rgba(0,0,0,.45);backdrop-filter:blur(3px)}
+    #wxModal.open{display:flex}
+    .wx-card{width:100%;max-width:430px;height:78vh;display:flex;flex-direction:column;background:#f7f7f7;
+      border-radius:18px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.4);border:2px solid #ededed}
+    .wx-head{display:flex;align-items:center;gap:.2rem;background:#ededed;padding:.5rem .8rem;border-bottom:1px solid #d9d9d9}
+    .wx-tab{font-size:.92rem;font-weight:600;color:#7f7f7f;padding:.5rem .9rem;border-radius:999px;cursor:pointer;position:relative;user-select:none}
+    .wx-tab.on{background:#fff;color:#07c160;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+    .wx-req-badge{background:#fa5151;color:#fff;font-size:.6rem;font-weight:700;border-radius:999px;min-width:15px;height:15px;
+      line-height:15px;text-align:center;padding:0 4px;display:inline-block;margin-left:2px;vertical-align:middle}
+    .wx-x{margin-left:auto;background:#c8c8c8;color:#fff;border:none;border-radius:999px;width:28px;height:28px;font-size:.85rem;cursor:pointer}
+    .wx-panel{flex:1;overflow-y:auto;background:#f7f7f7}
+    .wx-list{padding:.2rem 0}
+    .wx-item{display:flex;align-items:center;gap:.7rem;padding:.7rem .9rem;border-bottom:1px solid #eee;cursor:pointer;background:#fff}
+    .wx-item:active{background:#f0f0f0}
+    .wx-ava{width:44px;height:44px;border-radius:6px;background:linear-gradient(135deg,#ffe0b2,#ffcc80);display:flex;
+      align-items:center;justify-content:center;font-size:1.3rem;flex:none;overflow:hidden;color:#8d6e63}
+    .wx-ava img{width:100%;height:100%;object-fit:cover}
+    .wx-mid{flex:1;min-width:0}
+    .wx-name{font-size:.95rem;color:#1a1a1a;font-weight:600;display:flex;align-items:center;gap:.4rem}
+    .wx-unread{background:#fa5151;color:#fff;font-size:.62rem;font-weight:700;border-radius:999px;min-width:17px;height:17px;
+      line-height:17px;text-align:center;padding:0 5px;flex:none}
+    .wx-last{font-size:.78rem;color:#b2b2b2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+    .wx-time{margin-left:auto;font-size:.7rem;color:#b2b2b2;flex:none;align-self:flex-start}
+    .wx-lab{font-size:.75rem;color:#8a8a8a;padding:.5rem .9rem;background:#f7f7f7;font-weight:600}
+    .wx-addrow{display:flex;gap:.5rem;padding:.7rem .9rem;background:#fff;border-bottom:1px solid #eee}
+    .wx-addrow input{flex:1;padding:9px 12px;border:1px solid #e5e5e5;border-radius:8px;font-size:.88rem;outline:none;background:#f7f7f7}
+    .wx-addrow input:focus{background:#fff;border-color:#07c160}
+    .wx-addrow button{background:#07c160;color:#fff;border:none;border-radius:8px;padding:0 16px;font-size:.88rem;font-weight:600;cursor:pointer}
+    .wx-btn-mini{font-size:.72rem;padding:4px 10px;border-radius:6px;border:none;cursor:pointer;font-weight:600;flex:none}
+    .wx-accept{background:#07c160;color:#fff}
+    .wx-reject{background:#c8c8c8;color:#fff}
+    .wx-del{background:#f5f5f5;color:#fa5151;border:1px solid #f0c0c0}
+    .wx-added{background:#e0e0e0;color:#999}
+    .wx-hint{font-size:.72rem;color:#b2b2b2;padding:.2rem .9rem .6rem}
+    /* 单聊窗口 */
+    #pmChatModal{position:fixed;inset:0;z-index:216;display:none;background:#ededed}
+    #pmChatModal.open{display:flex}
+    .pmchat-card{width:100%;height:100%;display:flex;flex-direction:column;background:#ededed}
+    .pmchat-head{display:flex;align-items:center;gap:.6rem;background:#ededed;padding:.6rem .8rem;border-bottom:1px solid #d9d9d9}
+    .pmchat-back,.pmchat-head .wx-x{background:none;border:none;font-size:1.2rem;cursor:pointer;color:#181818;width:32px;height:32px}
+    .pmchat-title{font-size:1rem;font-weight:600;color:#181818;flex:1;text-align:center}
+    .pmchat-msgs{flex:1;overflow-y:auto;padding:1rem .8rem;display:flex;flex-direction:column;gap:.45rem;
+      background:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="%23ededed"/><circle cx="18" cy="18" r="1.2" fill="%23dddddd"/><circle cx="58" cy="10" r="1" fill="%23dddddd"/><circle cx="95" cy="28" r="1.3" fill="%23dddddd"/><circle cx="34" cy="52" r="1" fill="%23dddddd"/><circle cx="78" cy="60" r="1.2" fill="%23dddddd"/><circle cx="20" cy="88" r="1" fill="%23dddddd"/><circle cx="60" cy="96" r="1.3" fill="%23dddddd"/><circle cx="100" cy="84" r="1" fill="%23dddddd"/></svg>')}
+    .pmchat-row{display:flex;gap:.5rem;align-items:flex-start;max-width:100%}
+    .pmchat-row.mine{flex-direction:row-reverse}
+    .pmchat-ava{width:38px;height:38px;border-radius:5px;background:linear-gradient(135deg,#ffe0b2,#ffcc80);
+      display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex:none;overflow:hidden;color:#8d6e63}
+    .pmchat-ava img{width:100%;height:100%;object-fit:cover}
+    .pmchat-bubble{max-width:66%;padding:.55rem .8rem;border-radius:8px;font-size:.92rem;line-height:1.45;word-break:break-word;position:relative}
+    .pmchat-row.them .pmchat-bubble{background:#fff;color:#181818;border-top-left-radius:2px}
+    .pmchat-row.mine .pmchat-bubble{background:#95ec69;color:#181818;border-top-right-radius:2px}
+    .pmchat-bubble img{max-width:180px;max-height:240px;border-radius:6px;display:block}
+    .pmchat-bar{display:flex;gap:.5rem;padding:.6rem .7rem calc(.6rem + env(safe-area-inset-bottom,0px));background:#f7f7f7;border-top:1px solid #e5e5e5}
+    .pmchat-bar input{flex:1;padding:10px 12px;border:1px solid #e5e5e5;border-radius:8px;font-size:.95rem;outline:none;background:#fff;min-width:0}
+    .pmchat-bar button{background:#07c160;color:#fff;border:none;border-radius:8px;padding:0 18px;font-size:.95rem;font-weight:600;cursor:pointer}
+    .pmchat-plus{background:#fff!important;color:#181818!important;border:1px solid #e5e5e5!important;border-radius:8px!important;font-size:1.2rem!important;font-weight:700!important;padding:0 12px!important;flex:none}
+    .pmchat-tools{display:flex;gap:.45rem;padding:.5rem .7rem;background:#f7f7f7;border-top:1px solid #e5e5e5;overflow-x:auto;flex:none}
+    .pmchat-tools::-webkit-scrollbar{height:0}
+    .t-btn{flex:none;min-width:60px;padding:.4rem .2rem;border:1px solid #e5e5e5;border-radius:10px;background:#fff;font-size:.72rem;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;color:#3d3d3d}
+    .t-btn:active{background:#f0f0f0}
+    .t-ic{font-size:1.15rem;line-height:1}
+    .pmchat-submenu{display:flex;gap:.4rem;padding:.45rem .7rem;background:#eef4ee;border-top:1px solid #e5e5e5;overflow-x:auto;flex:none}
+    .pmchat-submenu .sm{min-width:52px;font-size:.85rem;padding:.35rem .1rem}
+    .pmchat-msg-file{display:flex;align-items:center;gap:.5rem;padding:.5rem .7rem;background:rgba(0,0,0,.04);border-radius:8px;text-decoration:none;color:#181818;font-size:.85rem}
+    .pmchat-msg-video{max-width:220px;border-radius:8px;display:block;background:#000}
+    .pmchat-msg-audio{max-width:220px;height:38px;display:block}
+    @media (max-width: 768px) {
+      .wx-card{height:92vh;max-width:100%}
+    }
     .am-row input:focus{border-color:#ff9800}
     .am-row button{white-space:nowrap;padding:8px 12px;border:none;border-radius:10px;background:linear-gradient(135deg,#ff9800,#ffb74d);color:#fff;font-weight:700;font-size:.84rem;cursor:pointer}
     .am-row button:hover{transform:translateY(-1px)}
@@ -473,12 +588,130 @@
     .mt-imgs img.single{width:100%;max-width:280px;aspect-ratio:auto;max-height:280px;object-fit:contain}
     .mt-time{font-size:.72rem;color:#999}
     .mt-empty{text-align:center;color:#bbb;padding:30px 0;font-size:.85rem}
+    /* ===== WebRTC 通话 ===== */
+    .webrtc-modal{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:9999;display:flex;align-items:center;justify-content:center;flex-direction:column}
+    .webrtc-modal.hidden{display:none}
+    .webrtc-box{background:linear-gradient(135deg,#fff8e1,#ffe0b2);border-radius:20px;padding:2rem;max-width:90vw;width:400px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+    .webrtc-avatar{width:100px;height:100px;border-radius:50%;background:linear-gradient(135deg,#ff9800,#ffb74d);display:flex;align-items:center;justify-content:center;font-size:3rem;margin:0 auto 1rem;color:#fff;box-shadow:0 4px 20px rgba(255,152,0,.4)}
+    .webrtc-name{font-size:1.3rem;font-weight:700;color:#5d4037;margin-bottom:.5rem}
+    .webrtc-status{font-size:.9rem;color:#8d6e63;margin-bottom:1.5rem}
+    .webrtc-ring{animation:ring 1s infinite}
+    @keyframes ring{0%,100%{transform:scale(1)}50%{transform:scale(1.1)}}
+    .webrtc-btns{display:flex;gap:1rem;justify-content:center}
+    .webrtc-btn{width:60px;height:60px;border-radius:50%;border:none;cursor:pointer;font-size:1.5rem;color:#fff;transition:transform .2s;box-shadow:0 4px 15px rgba(0,0,0,.2)}
+    .webrtc-btn:hover{transform:scale(1.1)}
+    .webrtc-btn.accept{background:linear-gradient(135deg,#66bb6a,#43a047)}
+    .webrtc-btn.hangup{background:linear-gradient(135deg,#ef5350,#e53935)}
+    .webrtc-btn.mute{background:linear-gradient(135deg,#ffa726,#fb8c00)}
+    .webrtc-btn.mute.off{background:linear-gradient(135deg,#bdbdbd,#9e9e9e)}
+    .webrtc-video-wrap{position:fixed;inset:0;background:#000;z-index:9998;display:flex;flex-direction:column}
+    .webrtc-video-wrap.hidden{display:none}
+    .webrtc-stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;min-height:0}
+    .webrtc-main-video{max-width:100%;max-height:100%;object-fit:contain;transform:scaleX(-1)}
+    .webrtc-local{position:absolute;bottom:100px;right:20px;width:150px;height:200px;border-radius:12px;overflow:hidden;border:3px solid #fff;box-shadow:0 4px 20px rgba(0,0,0,.5);background:#333;cursor:pointer;z-index:2}
+    .webrtc-local video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+    /* 点击本地小窗后：自己放大、对方变画中画 */
+    .webrtc-video-wrap.swapped .webrtc-main-video{position:absolute;bottom:100px;right:20px;width:150px;height:200px;object-fit:cover;border-radius:12px;border:3px solid #fff;box-shadow:0 4px 20px rgba(0,0,0,.5);background:#333;cursor:pointer;z-index:3}
+    .webrtc-video-wrap.swapped .webrtc-local{position:absolute;inset:0;width:100%;height:100%;border-radius:0;border:none;box-shadow:none;z-index:1}
+    .webrtc-controls{position:absolute;bottom:0;left:0;right:0;padding:1rem;background:linear-gradient(transparent,rgba(0,0,0,.8));display:flex;gap:1rem;justify-content:center;align-items:center}
+    .webrtc-time{color:#fff;font-size:1rem;font-weight:600;margin-right:1rem}
+    .webrtc-call-btn{position:fixed;bottom:90px;right:20px;z-index:100;background:linear-gradient(135deg,#66bb6a,#43a047);color:#fff;border:none;border-radius:50%;width:56px;height:56px;font-size:1.5rem;cursor:pointer;box-shadow:0 4px 15px rgba(102,187,106,.5);display:none}
+    .webrtc-call-btn:hover{transform:scale(1.1)}
+    .call-user-modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9997;display:flex;align-items:center;justify-content:center}
+    .call-user-modal.hidden{display:none}
+    .call-user-box{background:linear-gradient(135deg,#fff8e1,#ffe0b2);border-radius:16px;padding:1.2rem;max-width:90vw;width:340px;max-height:70vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+    .call-user-title{font-size:1.1rem;font-weight:700;color:#5d4037;margin-bottom:.8rem;text-align:center}
+    .call-user-item{display:flex;align-items:center;gap:.6rem;padding:.6rem .8rem;border-radius:10px;cursor:pointer;margin-bottom:.4rem;background:#fff;transition:background .2s}
+    .call-user-item:hover{background:#fff3e0}
+    .call-user-item .ava{width:36px;height:36px;margin:0}
+    .call-user-item .name{flex:1;font-weight:600;color:#5d4037;font-size:.9rem}
+    .call-user-item .call-icon{color:#66bb6a;font-size:1.2rem}
+    .call-user-empty{text-align:center;color:#a1887f;padding:1.5rem 0;font-size:.9rem}
+
+    /* ===== H5 移动端全面适配（增强） ===== */
+    /* 去掉点击蓝色高亮 / 长按选择干扰 */
+    * { -webkit-tap-highlight-color: transparent; }
+    input, textarea, select, button { -webkit-appearance: none; appearance: none; border-radius: 12px; }
+    button { touch-action: manipulation; }
+
+    /* iOS 输入框防自动缩放：聚焦时字体 ≥16px 页面才不会放大 */
+    @media (max-width: 768px) {
+      input[type=text], input[type=password], input[type=email], input[type=number],
+      textarea, select, .bar input, #panel input[type=text], .lm-card input, .am-row input,
+      .pm-inrow input, .mt-inrow input {
+        font-size: 16px !important;
+      }
+      #msgs { -webkit-overflow-scrolling: touch; }
+      #panel { -webkit-overflow-scrolling: touch; }
+    }
+
+    /* 小屏下弹窗全屏化，更像 App 内页 */
+    @media (max-width: 520px) {
+      .lm-card, .am-card, .pm-card, .mt-card, .call-user-box, .webrtc-box {
+        max-width: 96vw; width: 96vw;
+        border-radius: 20px;
+        max-height: 90vh;
+      }
+      .mt-card { max-height: 92vh; }
+      /* 通话全屏窗口 */
+      .webrtc-video-wrap { z-index: 2147483000; }
+      .webrtc-local { width: 110px; height: 150px; bottom: 84px; right: 10px; border-width: 2px; }
+      .webrtc-video-wrap.swapped .webrtc-main-video { width: 110px; height: 150px; bottom: 84px; right: 10px; border-width: 2px; }
+      .webrtc-controls { padding: .8rem .5rem calc(.8rem + env(safe-area-inset-bottom, 0px)); gap: .6rem; }
+      .webrtc-btn { width: 54px; height: 54px; font-size: 1.3rem; }
+      .webrtc-time { font-size: .9rem; }
+      .webrtc-remote video { max-height: 100%; }
+      /* 通话按钮避开输入栏 */
+      .webrtc-call-btn { bottom: calc(100px + env(safe-area-inset-bottom, 0px)); right: 14px; width: 52px; height: 52px; }
+      .call-user-item { min-height: 52px; }
+      .call-user-item .ava { width: 40px; height: 40px; }
+      .call-user-item .name { font-size: .95rem; }
+    }
+
+    /* 小游戏按钮：面板里两列网格，触控友好 */
+    @media (max-width: 768px) {
+      .pr .g { min-width: 0; flex: 1 1 30%; margin: 2px; }
+      #panel button { white-space: normal; line-height: 1.25; }
+      /* 收藏/删除模式按钮变大好点 */
+      .fav-pick, .del-pick { width: 32px; height: 32px; font-size: 1rem; }
+      /* 视频/图片消息适配 */
+      .msg video { border-radius: 10px; }
+      .msg img.pic { width: auto; }
+      /* 顶部头像和状态更紧凑 */
+      header { min-height: 50px; }
+      .head-av { width: 36px; height: 36px; }
+      .dot { width: 9px; height: 9px; }
+      /* 在线列表 chips 加内边距 */
+      .chip { min-height: 40px; padding: .35rem .8rem; }
+      /* 消息头像在手机上略小但可点 */
+      .ava { cursor: pointer; }
+      /* 系统提示可换行 */
+      .sys { padding: 0 .5rem; line-height: 1.6; word-break: break-all; }
+      /* 时间分隔居中 */
+      .time-sep { margin: .5rem auto; }
+    }
+
+    /* 小屏：输入栏按钮宽度加大，避免误触 */
+    @media (max-width: 480px) {
+      #bSend { min-width: 56px; padding: .5rem .8rem; }
+      #bPlus { width: 48px; height: 48px; }
+      .hint { padding: .35rem .3rem calc(.35rem + env(safe-area-inset-bottom, 0px)); }
+      .lm-tabs span { min-height: 48px; display: flex; align-items: center; justify-content: center; }
+      .lm-card input, .am-row input, .pm-inrow input, .mt-inrow input { min-height: 46px; }
+      .lm-btn { min-height: 48px; display: flex; align-items: center; justify-content: center; }
+    }
+
+    /* 防止微信/浏览器下拉露出背景：body 禁止橡皮筋 */
+    html { height: 100%; }
+    body { overscroll-behavior-y: none; }
   </style>
 </head>
 <body>
   <header>
     <h1>🐻 熊出没聊天室</h1>
+    <button id="bWx" class="head-av" title="微信模式：好友/单聊" style="position:relative">📇<span id="wxBadge" class="wx-badge" style="display:none">0</span></button>
     <button id="bFavMode" class="head-av" title="收藏模式：点消息旁的⭐收藏" style="position:relative">⭐</button>
+    <button id="bDelMode" class="head-av" title="管理员删除模式：点消息旁的🗑删除" style="position:relative;display:none">🗑</button>
     <button id="bHeadAv" class="head-av" title="我的主页">
       <img id="headAvImg" class="head-avimg" alt="" style="display:none">
       <span id="headAvFallback">🐻</span>
@@ -500,6 +733,7 @@
         <button id="bVideo" class="g">🎬 视频</button>
         <button id="bVoice" class="g">🎤 语音</button>
         <button id="bList" class="g">👥 在线</button>
+        <button id="bCall" class="g">📹 通话</button>
         <button id="bRecall" class="g">↩️ 撤回</button>
         <button id="bMoments" class="g">📕 朋友圈</button>
         <button id="bFav" class="g">⭐ 收藏</button>
@@ -563,6 +797,11 @@
       </div>
       <div class="am-sec">
         <div class="am-lab">👥 用户管理 <button id="amRefresh" class="am-mini">🔄 刷新</button></div>
+        <div class="am-row" style="margin-bottom:.4rem">
+          <span style="font-size:.8rem;color:#8d6e63;white-space:nowrap">封禁/禁言时间(分钟)：</span>
+          <input id="amTime" type="number" min="0" value="10" style="width:80px" placeholder="0=永久">
+          <span style="font-size:.75rem;color:#a1887f">填0=永久</span>
+        </div>
         <div id="amUsers"><span style="color:#a1887f;font-size:.8rem">点击刷新加载用户列表</span></div>
       </div>
       <div class="am-sec">
@@ -570,8 +809,84 @@
         <div class="am-row"><input id="amOldP" type="password" placeholder="旧密码" maxlength="32"><input id="amNewP" type="password" placeholder="新密码(6-32)" maxlength="32"><button id="amPwd">修改</button></div>
       </div>
       <div class="am-sec">
+        <div class="am-lab">📅 按日期删除聊天记录</div>
+        <div class="am-row"><input id="amClearDate" type="date"><button id="amClearDateBtn" style="background:#e65100">删除该日记录</button></div>
+      </div>
+      <div class="am-sec">
+        <div class="am-lab">📝 朋友圈动态管理 <button id="amPostsRefresh" class="am-mini">🔄 刷新</button></div>
+        <div id="amPosts" style="max-height:200px;overflow-y:auto;font-size:.82rem"><span style="color:#a1887f">点击刷新加载最近动态</span></div>
+        <div class="am-row" style="margin-top:.5rem"><input id="amDelPost" placeholder="输入动态ID" type="number"><button id="amDelPostBtn" style="background:#e65100">按ID删除</button></div>
+      </div>
+      <div class="am-sec">
         <div class="am-lab">🗑️ 危险操作</div>
         <div class="am-row"><button id="amClear" style="background:#e53935">清空全部聊天记录</button></div>
+      </div>
+    </div>
+  </div>
+  <!-- 微信模式：会话 + 通讯录 -->
+  <div id="wxModal">
+    <div class="wx-card">
+      <div class="wx-head">
+        <span class="wx-tab on" id="wxTabConv">💬 会话</span>
+        <span class="wx-tab" id="wxTabFriend">👥 通讯录<span id="wxReqBadge" class="wx-req-badge" style="display:none">0</span></span>
+        <button id="wxClose" class="wx-x">✕</button>
+      </div>
+      <div id="wxConvPanel" class="wx-panel">
+        <div id="wxConvs" class="wx-list"><span style="color:#a1887f;font-size:.82rem;padding:1rem">暂无会话，和好友聊起来吧~</span></div>
+      </div>
+      <div id="wxFriendPanel" class="wx-panel" style="display:none">
+        <div class="wx-addrow">
+          <input id="wxAddUser" placeholder="输入用户名或昵称添加好友" maxlength="30">
+          <button id="wxAddBtn">添加</button>
+        </div>
+        <div class="wx-lab">🆕 新的朋友</div>
+        <div id="wxReqs" class="wx-list"><span style="color:#a1887f;font-size:.82rem;padding:.5rem">暂无好友申请</span></div>
+        <div class="wx-lab">👥 我的好友</div>
+        <div id="wxFriends" class="wx-list"><span style="color:#a1887f;font-size:.82rem;padding:.5rem">暂无好友，去添加吧~</span></div>
+      </div>
+    </div>
+  </div>
+  <!-- 单聊窗口 -->
+  <div id="pmChatModal">
+    <div class="pmchat-card">
+      <div class="pmchat-head">
+        <button id="pmchatBack" class="pmchat-back">←</button>
+        <span id="pmchatTitle">单聊</span>
+        <button id="pmchatCall" class="pmchat-back" title="视频通话">📹</button>
+        <button id="pmchatClose" class="wx-x">✕</button>
+      </div>
+      <div id="pmchatMsgs" class="pmchat-msgs"></div>
+      <div id="pmchatTools" class="pmchat-tools" style="display:none">
+        <button class="t-btn" id="pmTImg"><span class="t-ic">🖼️</span>图片</button>
+        <button class="t-btn" id="pmTFile"><span class="t-ic">📎</span>文件</button>
+        <button class="t-btn" id="pmTVideo"><span class="t-ic">🎬</span>视频</button>
+        <button class="t-btn" id="pmTVoice"><span class="t-ic">🎤</span>按住说话</button>
+        <button class="t-btn" id="pmTGame"><span class="t-ic">🎮</span>游戏</button>
+        <button class="t-btn" id="pmTEmoji"><span class="t-ic">😊</span>表情</button>
+        <input type="file" id="pmfImg" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+        <input type="file" id="pmfFile" hidden>
+        <input type="file" id="pmfVideo" accept="video/mp4,video/webm,video/ogg,video/quicktime" hidden>
+      </div>
+      <div id="pmGameMenu" class="pmchat-submenu" style="display:none">
+        <button class="t-btn sm" data-g="xiangqi.html">♟️ 象棋</button>
+        <button class="t-btn sm" data-g="gomoku.html">🎱 五子棋</button>
+        <button class="t-btn sm" data-g="sanxiao.html">🍯 三消</button>
+        <button class="t-btn sm" data-g="snake.html">🐍 贪吃蛇</button>
+        <button class="t-btn sm" data-g="tank.html">🚗 坦克</button>
+        <button class="t-btn sm" data-g="gun.html">🎯 枪战</button>
+      </div>
+      <div id="pmEmojiMenu" class="pmchat-submenu" style="display:none">
+        <button class="t-btn sm" data-e="😀">😀</button><button class="t-btn sm" data-e="😂">😂</button>
+        <button class="t-btn sm" data-e="😍">😍</button><button class="t-btn sm" data-e="😎">😎</button>
+        <button class="t-btn sm" data-e="😭">😭</button><button class="t-btn sm" data-e="😡">😡</button>
+        <button class="t-btn sm" data-e="👍">👍</button><button class="t-btn sm" data-e="👏">👏</button>
+        <button class="t-btn sm" data-e="❤️">❤️</button><button class="t-btn sm" data-e="🍯">🍯</button>
+        <button class="t-btn sm" data-e="🐻">🐻</button><button class="t-btn sm" data-e="🎉">🎉</button>
+      </div>
+      <div class="pmchat-bar">
+        <button id="pmchatPlus" class="pmchat-plus">+</button>
+        <input id="pmchatInput" placeholder="发消息给好友..." maxlength="500">
+        <button id="pmchatSend">发送</button>
       </div>
     </div>
   </div>
@@ -593,6 +908,20 @@
       <div class="pm-sec">
         <div class="pm-lab">🔒 修改密码</div>
         <div class="pm-inrow"><input id="pmOldP" type="password" placeholder="旧密码" maxlength="32"><input id="pmNewP" type="password" placeholder="新密码(6-32)" maxlength="32"><button id="pmPwdBtn" class="pm-btn">修改</button></div>
+      </div>
+      <div class="pm-sec">
+        <div class="pm-lab">🎨 聊天背景（仅自己可见）</div>
+        <div class="pm-inrow">
+          <button id="pmBgBtn" class="pm-btn">🖼️ 选择图片</button>
+          <input type="file" id="fBg" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+        </div>
+        <div class="pm-inrow" style="margin-top:.4rem">
+          <input id="pmBgUrl" placeholder="或粘贴图片链接 URL" maxlength="300"><button id="pmBgUrlBtn" class="pm-btn">应用</button>
+        </div>
+        <div class="pm-inrow" style="margin-top:.4rem">
+          <button id="pmBgReset" class="pm-btn" style="background:#e57373">↩️ 恢复默认背景</button>
+        </div>
+        <div style="font-size:.72rem;color:#a1887f;margin-top:.4rem">背景只保存在你的浏览器里，其他人看不到</div>
       </div>
       <div class="pm-sec" style="margin-bottom:0">
         <div class="pm-lab">📕 我的动态 <span style="color:#bcaaa4;font-weight:400;font-size:.72rem">（含私密）</span></div>
@@ -641,10 +970,48 @@
       <div id="favList" class="mt-list"><div class="mt-empty">加载中…</div></div>
     </div>
   </div>
+  <!-- WebRTC 通话弹窗 -->
+  <div id="webrtcModal" class="webrtc-modal hidden">
+    <div class="webrtc-box">
+      <div id="webrtcAvatar" class="webrtc-avatar">📞</div>
+      <div id="webrtcName" class="webrtc-name">对方</div>
+      <div id="webrtcStatus" class="webrtc-status">正在呼叫...</div>
+      <div class="webrtc-btns">
+        <button id="webrtcAccept" class="webrtc-btn accept" title="接听">📞</button>
+        <button id="webrtcHangup" class="webrtc-btn hangup" title="挂断">📵</button>
+      </div>
+    </div>
+  </div>
+  <!-- WebRTC 视频通话窗口 -->
+  <div id="webrtcVideo" class="webrtc-video-wrap hidden">
+    <div class="webrtc-stage">
+      <video id="webrtcRemoteVideo" class="webrtc-main-video" autoplay playsinline></video>
+      <div class="webrtc-local">
+        <video id="webrtcLocalVideo" autoplay playsinline muted></video>
+      </div>
+    </div>
+    <div class="webrtc-controls">
+      <span id="webrtcTime" class="webrtc-time">00:00</span>
+      <button id="webrtcMuteMic" class="webrtc-btn mute" title="静音">🎤</button>
+      <button id="webrtcMirror" class="webrtc-btn" title="本地画面镜像切换">🪞</button>
+      <button id="webrtcFlipCam" class="webrtc-btn" title="翻转摄像头">🔄</button>
+      <button id="webrtcMuteCam" class="webrtc-btn mute" title="关摄像头">📷</button>
+      <button id="webrtcHangup2" class="webrtc-btn hangup" title="挂断">📵</button>
+    </div>
+  </div>
+  <!-- 浮动通话按钮 -->
+  <button id="webrtcCallBtn" class="webrtc-call-btn" title="语音视频通话">📹</button>
+  <!-- 选择通话用户弹窗 -->
+  <div id="callUserModal" class="call-user-modal hidden">
+    <div class="call-user-box">
+      <div class="call-user-title">📹 选择通话对象</div>
+      <div id="callUserList"></div>
+    </div>
+  </div>
   <script>
     const $ = id => document.getElementById(id);
     const msgs = $('msgs');
-    let ws = null, nick = localStorage.getItem('c_nick') || 'user0', closed = false, pmTo = '';
+    let ws = null, nick = localStorage.getItem('c_nick') || 'user0', username = '', closed = false, pmTo = '', onlineUsers = [];
     let admin = false;
     let heartbeatTimer = null;
     const avMap = {};
@@ -751,6 +1118,12 @@
     function render(text) {
       let t = text.trimEnd();
       let msgId = null, msgTime = 0;
+      // 记录公共聊天室最后一条消息（用于微信会话列表）
+      try {
+        const pm = t.match(/^MSGID\|\d+\|(\d+)\|([\s\S]*)$/);
+        if (pm) { wxPub.last = pm[2].slice(0, 32); wxPub.time = +pm[1]; }
+        else if (t.indexOf('【系统】') === 0 || t.indexOf('【私聊】') === 0) { wxPub.last = t.slice(0, 32); wxPub.time = Math.floor(Date.now() / 1000); }
+      } catch (e) { }
       if (t.indexOf('MSGID|') === 0) {
         const p = t.indexOf('|', 6);
         if (p > 0) {
@@ -778,6 +1151,18 @@
       if (t.indexOf('UNFAV_OK|') === 0) { addSys('已取消收藏'); send('FAVS|0|20'); return; }
       if (t.indexOf('UNFAV_ERR|') === 0) { addSys('取消收藏失败'); return; }
       if (t.indexOf('FAVS|') === 0) { renderFavs(t.slice(5)); return; }
+      // WebRTC 信令
+      if (t.indexOf('WEBRTC|') === 0) {
+        const parts = t.split('|');
+        const type = parts[1], from = parts[2], content = parts.slice(3).join('|');
+        if (type === 'offer') { webrtc_onIncomingCall(from); webrtc_onReceiveOffer(from, content); }
+        else if (type === 'answer') { webrtc_onReceiveAnswer(from, content); }
+        else if (type === 'ice') { webrtc_onReceiveIce(from, content); }
+        else if (type === 'hangup') { webrtc_onRemoteHangup(); }
+        else if (type === 'reject') { addSys('对方拒绝了通话'); webrtc_reset(); }
+        else if (type === 'error') { addSys('通话错误：' + content); webrtc_reset(); }
+        return;
+      }
       // 改名确认
       if (t.indexOf('NAME_OK|') === 0) {
         const newNick = t.slice(8);
@@ -989,8 +1374,10 @@
     }
     function renderChips(t) {
       const box = $('uChips'); box.innerHTML = ''; let n = 0;
+      onlineUsers = [];
       t.split('\n').forEach(l => {
         const m = l.match(/^\s*(\S+)\s+\(fd=/); if (!m) return; n++;
+        onlineUsers.push(m[1]);
         const c = document.createElement('span');
         c.className = 'chip' + (m[1] === nick ? ' me' : '');
         c.textContent = m[1] + (m[1] === nick ? ' (我)' : '');
@@ -1018,10 +1405,56 @@
           const bK = document.createElement('button'); bK.className = 'k'; bK.textContent = '踢出';
           bK.onclick = () => { if (confirm('踢出 ' + nm + ' ？')) send('/admin kick ' + nm); };
           const bB = document.createElement('button'); bB.className = 'b'; bB.textContent = '封禁';
-          bB.onclick = () => { if (confirm('封禁 ' + nm + ' ？')) send('/admin ban ' + nm); };
+          bB.onclick = () => {
+            const t = parseInt($('amTime').value) || 0;
+            const dur = t > 0 ? t + '分钟' : '永久';
+            if (confirm('封禁 ' + nm + ' ' + dur + ' ？')) send('/admin ban ' + nm + (t > 0 ? ' ' + t : ''));
+          };
           const bU = document.createElement('button'); bU.className = 'u'; bU.textContent = '解封';
           bU.onclick = () => { if (confirm('解封 ' + nm + ' ？')) send('/admin unban ' + nm); };
-          row.appendChild(bK); row.appendChild(bB); row.appendChild(bU);
+          const bM = document.createElement('button'); bM.className = 'b'; bM.textContent = '禁言';
+          bM.style.background = '#fb8c00';
+          bM.onclick = () => {
+            const t = parseInt($('amTime').value) || 0;
+            const dur = t > 0 ? t + '分钟' : '永久';
+            if (confirm('禁言 ' + nm + ' ' + dur + ' ？')) send('/admin mute ' + nm + (t > 0 ? ' ' + t : ''));
+          };
+          const bUM = document.createElement('button'); bUM.className = 'u'; bUM.textContent = '解言';
+          bUM.onclick = () => { if (confirm('解除 ' + nm + ' 的禁言？')) send('/admin unmute ' + nm); };
+          // 设为管理员/取消管理员（仅超级管理员可见）
+          const isSuper = (username === 'admin');
+          const isTargetSuper = (nm === 'admin');
+          // 普通管理员不能管理超级管理员
+          if (!isSuper && isTargetSuper) {
+            const tag = document.createElement('span'); tag.style.cssText = 'color:#9e9e9e;font-size:.75rem;margin-left:auto'; tag.textContent = '超级管理员';
+            row.appendChild(tag);
+          } else {
+            row.appendChild(bK); row.appendChild(bB); row.appendChild(bU); row.appendChild(bM); row.appendChild(bUM);
+          }
+          // 只有超级管理员能设/取消管理员
+          if (isSuper) {
+            if (role === 'A' && !isTargetSuper) {
+              const bUA = document.createElement('button'); bUA.className = 'u'; bUA.textContent = '取消管理';
+              bUA.style.background = '#7b1fa2'; bUA.style.color = '#fff';
+              bUA.onclick = () => {
+                if (!confirm('取消 ' + nm + ' 的管理员权限？')) return;
+                bUA.textContent = '处理中...'; bUA.disabled = true;
+                send('/admin unsetadmin ' + nm);
+                setTimeout(() => { closeAdmin(); addSys('已发送取消管理员请求，查看聊天记录确认结果'); }, 300);
+              };
+              row.appendChild(bUA);
+            } else if (role !== 'A') {
+              const bSA = document.createElement('button'); bSA.className = 'b'; bSA.textContent = '设为管理';
+              bSA.style.background = '#7b1fa2'; bSA.style.color = '#fff';
+              bSA.onclick = () => {
+                if (!confirm('将 ' + nm + ' 设为管理员？')) return;
+                bSA.textContent = '处理中...'; bSA.disabled = true;
+                send('/admin setadmin ' + nm);
+                setTimeout(() => { closeAdmin(); addSys('已发送设为管理员请求，查看聊天记录确认结果'); }, 300);
+              };
+              row.appendChild(bSA);
+            }
+          }
         }
         box.appendChild(row);
       });
@@ -1029,7 +1462,8 @@
     }
     function setPm(n) {
       pmTo = n; $('iPm').placeholder = '私聊 ' + n + ': 输入消息';
-      if (!$('panel').classList.contains('open')) togglePanel(); $('iPm').focus(); addSys('私聊对象: ' + n)
+      if (!$('panel').classList.contains('open')) togglePanel(); $('iPm').focus(); addSys('私聊对象: ' + n);
+      webrtc_updateCallBtn();
     }
     function togglePanel() { $('panel').classList.toggle('open'); $('bPlus').classList.toggle('open') }
     $('bPlus').onclick = togglePanel;
@@ -1052,11 +1486,20 @@
       };
       ws.onmessage = e => {
         const d = e.data;
+        if (d.indexOf('LOGIN_ERR|') === 0) {
+          alert(d.slice(10));
+          return;
+        }
         if (d.indexOf('LOGIN_OK|') === 0) {
-          nick = d.slice(9).replace(/[\r\n\s]+$/, '');
+          const parts = d.slice(9).replace(/[\r\n\s]+$/, '').split('|');
+          nick = parts[0];
+          username = parts[1] || nick;
           localStorage.setItem('c_nick', nick);
           hideLogin();
           addSys('✅ 已登录：' + nick);
+          setTimeout(() => { try { wx_refresh(); } catch (e) { } }, 300);
+          setTimeout(() => { try { bgFetch(); } catch (e) { } }, 400);
+          setTimeout(() => { try { wx_checkInvite(); } catch (e) { } }, 600);
           return;
         }
         if (d.indexOf('LOGIN_BAD') === 0) {
@@ -1068,11 +1511,46 @@
         if (d.indexOf('ADMIN_OK|') === 0) {
           admin = true;
           $('bAdmin').style.display = '';
+          if ($('bDelMode')) $('bDelMode').style.display = '';
           return;
         }
+        if (d.indexOf('FRIEND') === 0 || d.indexOf('PM') === 0 || d.indexOf('PMSENT') === 0 || d.indexOf('PMHIST') === 0 || d.indexOf('CONVOS') === 0) {
+          wx_handle(d);
+          return;
+        }
+        if (d.indexOf('MYBG|') === 0) {
+          try {
+            const serverBg = decodeURIComponent(d.slice(5).replace(/[\r\n]+$/, '')) || '';
+            if (serverBg) { bgApplyOnly(serverBg); try { localStorage.setItem(bgKey(), serverBg); } catch (e) { } }
+            else {
+              // 服务器没存到但有本地缓存：说明上次保存失败，重新上传自愈
+              let local = ''; try { local = localStorage.getItem(bgKey()) || ''; } catch (e) { }
+              if (local) bgSet(local); else bgApplyOnly('');
+            }
+          } catch (e) { }
+          return;
+        }
+        if (d.indexOf('BG|OK') === 0) { return; }
+        if (d.indexOf('BG|ERR') === 0) { addSys('🎨 背景保存失败：' + d.slice(7)); return; }
         if (d.indexOf('CLEAR_ALL') === 0) {
           msgs.innerHTML = '';
           addSys('📢 管理员已清空聊天记录');
+          return;
+        }
+        if (d.indexOf('CLEAR_DATE|') === 0) {
+          const parts = d.split('|');
+          addSys('📢 管理员已删除 ' + (parts[1]||'') + ' 的 ' + (parts[2]||'') + ' 条聊天记录');
+          return;
+        }
+        if (d.indexOf('MSG_DEL|') === 0) {
+          const mid = d.slice(8).replace(/[\r\n]+$/, '');
+          const el = document.querySelector('.msg[data-msg-id="' + CSS.escape(mid) + '"]');
+          if (el) el.remove();
+          addSys('📢 管理员已删除一条消息');
+          return;
+        }
+        if (d.indexOf('POST_DEL|') === 0) {
+          addSys('📢 管理员已删除一条朋友圈动态');
           return;
         }
         if (d.indexOf('PROFILE|') === 0) {
@@ -1109,7 +1587,13 @@
           setTimeout(() => { closed = false; connect(); }, 600);
           return;
         }
-        if (d.indexOf('POSTS|') === 0) { renderPosts(d.slice(6), $('momentsList'), '还没有动态，来发第一条吧~'); return; }
+        if (d.indexOf('POSTS|') === 0) {
+          renderPosts(d.slice(6), $('momentsList'), '还没有动态，来发第一条吧~');
+          if (admin && $('adminModal').classList.contains('open') && typeof renderAdminPostsList === 'function') {
+            renderAdminPostsList(d.slice(6));
+          }
+          return;
+        }
         if (d.indexOf('POSTS_USER|') === 0) {
           const emptyTxt = (userPostsTarget === 'pmPosts') ? '暂无动态' : 'TA 还没有公开动态';
           renderPosts(d.slice(11), $(userPostsTarget) || $('momentsList'), emptyTxt);
@@ -1146,6 +1630,45 @@
     $('bPmSend').onclick = sendPm;
     $('iPm').onkeydown = e => { if (e.key === 'Enter') sendPm() };
     $('bList').onclick = () => send('/list');
+    $('bCall').onclick = () => {
+      // 每次都重新获取在线列表，确保最新
+      send('/list');
+      setTimeout(showCallUserModal, 600);
+    };
+    function showCallUserModal() {
+      const list = $('callUserList');
+      list.innerHTML = '';
+      // 直接从在线列表面板读取用户，更可靠
+      const chips = $('uChips').querySelectorAll('.chip:not(.me)');
+      const others = [];
+      chips.forEach(c => {
+        const name = c.textContent.replace(' (我)', '').trim();
+        if (name && name !== nick) others.push(name);
+      });
+      // 如果面板里没有，再用 onlineUsers
+      if (others.length === 0 && onlineUsers.length > 1) {
+        onlineUsers.forEach(u => { if (u !== nick) others.push(u); });
+      }
+      if (others.length === 0) {
+        list.innerHTML = '<div class="call-user-empty">暂无其他在线用户<br><span style="font-size:.75rem">请先点"在线"按钮获取列表</span></div>';
+      } else {
+        others.forEach(u => {
+          const item = document.createElement('div');
+          item.className = 'call-user-item';
+          item.innerHTML = '<div class="ava" style="background:linear-gradient(135deg,#8d6e63,#a1887f)">' + u[0] + '</div><span class="name">' + u + '</span><span class="call-icon">📹</span>';
+          item.onclick = () => {
+            $('callUserModal').classList.add('hidden');
+            setPm(u);
+            setTimeout(() => webrtc_start(u), 200);
+          };
+          list.appendChild(item);
+        });
+      }
+      $('callUserModal').classList.remove('hidden');
+    }
+    $('callUserModal').onclick = (e) => {
+      if (e.target.id === 'callUserModal') $('callUserModal').classList.add('hidden');
+    };
     // ===== 个人主页 =====
     function openProfile() {
       $('profileModal').classList.add('open');
@@ -1260,6 +1783,7 @@
         else ava.textContent = [...pnick][0] || '?';
         urow.appendChild(ava);
         const un = document.createElement('div'); un.className = 'mt-uname'; un.textContent = pnick; urow.appendChild(un);
+        const idTag = document.createElement('span'); idTag.className = 'mt-privtag'; idTag.textContent = '#' + id; idTag.style.background = '#e0e0e0'; idTag.style.color = '#757575'; idTag.style.fontSize = '.7rem'; urow.appendChild(idTag);
         if (ppriv) {
           const pt = document.createElement('span'); pt.className = 'mt-privtag'; pt.textContent = '🔒 私密'; urow.appendChild(pt);
         }
@@ -1271,6 +1795,12 @@
           urow.appendChild(privBtn);
           const del = document.createElement('span'); del.className = 'mt-del'; del.textContent = '🗑 删除';
           del.onclick = () => { if (confirm('确定删除这条动态吗？')) send('POSTDEL|' + id); };
+          urow.appendChild(del);
+        } else if (admin) {
+          // 管理员可删除任意用户的动态
+          const del = document.createElement('span'); del.className = 'mt-del'; del.textContent = '👑 管理员删除';
+          del.style.background = '#ffebee'; del.style.color = '#c62828';
+          del.onclick = () => { if (confirm('确定以管理员身份删除 ' + pnick + ' 的这条动态？')) send('/admin delpost ' + id); };
           urow.appendChild(del);
         }
         card.appendChild(urow);
@@ -1332,8 +1862,13 @@
       localStorage.removeItem('auth_token');
       localStorage.removeItem('c_nick');
       sessionStorage.removeItem('guest_mode');
+      // 关闭所有可能开着的弹窗，再弹全屏登录页，等断开帧送达服务器后再刷新
+      try {
+        ['wxModal', 'adminModal', 'momentsModal', 'favModal', 'guestModal', 'pmModal', 'panel'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.remove('open'); });
+      } catch (e) { }
+      showLogin('已退出登录');
       if (ws) { try { ws.close(); } catch (e) { } }
-      location.reload();
+      setTimeout(() => location.reload(), 300);
     };
     // ===== 管理员控制台 =====
     function openAdmin() { $('adminModal').classList.add('open'); send('/admin users'); }
@@ -1358,6 +1893,46 @@
         if (confirm('再次确认：真的要清空吗？')) send('/admin clear');
       }
     };
+    $('amClearDateBtn').onclick = () => {
+      const d = $('amClearDate').value;
+      if (!d) { addSys('请选择日期'); return; }
+      if (confirm('确定删除 ' + d + ' 的所有聊天记录？此操作不可恢复！')) send('/admin cleardate ' + d);
+    };
+    $('amDelPostBtn').onclick = () => {
+      const id = $('amDelPost').value;
+      if (!id) { addSys('请输入动态ID'); return; }
+      if (confirm('确定删除动态 #' + id + ' ？此操作不可恢复！')) send('/admin delpost ' + id);
+    };
+    // 管理员动态管理：加载最近动态列表
+    function loadAdminPosts() {
+      const box = $('amPosts'); if (!box) return;
+      box.innerHTML = '<span style="color:#a1887f">加载中...</span>';
+      // 用 POSTS 协议获取最近动态（管理员可见所有）
+      send('POSTS|0|30');
+    }
+    $('amPostsRefresh').onclick = loadAdminPosts;
+    // 渲染管理员动态列表（在 renderPosts 之外单独渲染到 amPosts）
+    function renderAdminPostsList(payload) {
+      const box = $('amPosts'); if (!box) return;
+      const parts = payload.split(';').filter(x => x.trim());
+      if (!parts.length) { box.innerHTML = '<span style="color:#a1887f">暂无动态</span>'; return; }
+      box.innerHTML = '';
+      parts.forEach(part => {
+        try {
+          const f = part.split('|'); if (f.length < 7) return;
+          const ud = s => { try { return decodeURIComponent(s || ''); } catch (e) { return ''; } };
+          const pid = f[0], pnick = ud(f[1]), pcontent = ud(f[3]).slice(0, 40), ptime = ud(f[5]);
+          const row = document.createElement('div'); row.className = 'amu'; row.style.padding = '.25rem 0';
+          const info = document.createElement('span'); info.style.flex = '1';
+          info.innerHTML = '<b>#' + pid + '</b> ' + pnick + ' · ' + ptime + '<br><span style="color:#8d6e63">' + pcontent + '</span>';
+          row.appendChild(info);
+          const del = document.createElement('button'); del.className = 'b'; del.textContent = '删除'; del.style.background = '#e53935'; del.style.fontSize = '.75rem'; del.style.padding = '.2rem .5rem';
+          del.onclick = () => { if (confirm('确定删除动态 #' + pid + '（' + pnick + '）？')) { send('/admin delpost ' + pid); setTimeout(loadAdminPosts, 500); } };
+          row.appendChild(del);
+          box.appendChild(row);
+        } catch (e) {}
+      });
+    }
     // 小游戏入口：跳转到对应游戏页（同目录）
     $('bGame').onclick = () => { location.href = 'xiangqi.html'; };
     $('bGameG5').onclick = () => { location.href = 'gomoku.html'; };
@@ -1412,19 +1987,27 @@
       if (isRecording) return;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaRecorder = new MediaRecorder(stream);
+        /* 按浏览器能力选择录音格式：Chrome→webm/opus，Safari→mp4(AAC) */
+        let mime = '';
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported) {
+          if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) mime = 'audio/webm;codecs=opus';
+          else if (MediaRecorder.isTypeSupported('audio/webm')) mime = 'audio/webm';
+          else if (MediaRecorder.isTypeSupported('audio/mp4')) mime = 'audio/mp4';
+        }
+        mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
         audioChunks = [];
         mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
         mediaRecorder.onstop = async () => {
           stream.getTracks().forEach(t => t.stop());
           const duration = Math.round((Date.now() - recordStartTime) / 1000);
           if (duration < 1) { addSys('录音时间太短'); return; }
-          const blob = new Blob(audioChunks, { type: 'audio/webm' });
-          const fname = '语音_' + duration + '秒.webm';
+          const ext = (mime.indexOf('mp4') >= 0) ? 'm4a' : 'webm';
+          const blob = new Blob(audioChunks, { type: mime || 'audio/webm' });
+          const fname = '语音' + duration + '秒.' + ext;
           addSys('语音上传中...');
           try {
             const buf = await blob.arrayBuffer();
-            const r = await fetch('/upload?ext=webm', { method: 'POST', body: buf });
+            const r = await fetch('/upload?ext=' + ext, { method: 'POST', body: buf });
             const j = await r.json(); if (!j.ok) throw new Error(j.msg || 'failed');
             send('/audio ' + j.url + ' ' + fname);
           } catch (e) { addSys('上传失败: ' + e.message); }
@@ -1548,6 +2131,17 @@
       pick.className = 'fav-pick'; pick.title = '收藏此消息'; pick.textContent = '⭐';
       pick.onclick = (e) => { e.stopPropagation(); doFav(msgId, sender, content, msgTime); };
       el.appendChild(pick);
+      // 管理员删除按钮（始终创建，CSS 控制仅删除模式下显示）
+      const del = document.createElement('button');
+      del.className = 'del-pick'; del.title = '点击删除此消息'; del.textContent = '🗑';
+      del.onclick = (e) => {
+        e.stopPropagation();
+        if (confirm('确定删除这条消息？\n（所有用户的聊天记录中都会删除）')) {
+          del.textContent = '✓'; del.style.background = 'linear-gradient(135deg,#66bb6a,#81c784)';
+          send('/admin delmsg ' + msgId);
+        }
+      };
+      el.appendChild(del);
     }
     // 顶部收藏模式开关
     $('bFavMode').onclick = () => {
@@ -1555,6 +2149,14 @@
       $('bFavMode').classList.toggle('on', on);
       $('bFavMode').textContent = on ? '✔' : '⭐';
       toastFav(on ? '收藏模式：点消息旁的 ⭐ 收藏' : '已退出收藏模式');
+    };
+    // 管理员删除模式开关
+    $('bDelMode').onclick = () => {
+      const on = document.body.classList.toggle('delmode');
+      $('bDelMode').classList.toggle('on', on);
+      $('bDelMode').textContent = on ? '✔' : '🗑';
+      if (on) addSys('🗑 删除模式：点消息旁的 🗑 删除该消息');
+      else addSys('已退出删除模式');
     };
     $('fvClose').onclick = () => $('favModal').classList.remove('open');
     $('bFav').onclick = () => { $('favModal').classList.add('open'); send('FAVS|0|20'); };
@@ -1655,8 +2257,730 @@
       }
       card.appendChild(c);
     }
+    // ===== WebRTC 实时通话 =====
+    const webrtc = { pc:null, localStream:null, remoteUser:'', state:'idle', timer:null, seconds:0, micMuted:false, camMuted:false, camFacing:'user', iceQueue:[], pendingOffer:null };
+    const WEBRTC_ICE = { iceServers:[
+      {urls:'stun:stun.l.google.com:19302'},
+      {urls:'stun:stun1.l.google.com:19302'},
+      {urls:'stun:stun2.l.google.com:19302'},
+      {urls:'stun:stun3.l.google.com:19302'},
+      {urls:'stun:stun4.l.google.com:19302'},
+      {urls:'turn:xcmwebsocket.xyz:3478', username:'chatroom', credential:'chatroom123'},
+      {urls:'turn:xcmwebsocket.xyz:5349', username:'chatroom', credential:'chatroom123'},
+      {urls:'turns:xcmwebsocket.xyz:5349', username:'chatroom', credential:'chatroom123'}
+    ] };
+    function webrtc_updateCallBtn(){ const b=$('webrtcCallBtn'); if(pmTo&&pmTo!==nick){b.style.display='block';b.title='和 '+pmTo+' 语音视频通话';}else b.style.display='none'; }
+    async function webrtc_start(targetUser){
+      if(webrtc.state!=='idle'){alert('已有通话进行中');return;}
+      webrtc.remoteUser=targetUser; webrtc.state='calling';
+      webrtc_showModal(targetUser,'正在呼叫...',true);
+      try{
+        webrtc.localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:{width:{ideal:480},height:{ideal:360},frameRate:{ideal:24}}});
+        $('webrtcLocalVideo').srcObject=webrtc.localStream;
+        applyLocalMirror();
+        webrtc.pc=new RTCPeerConnection(WEBRTC_ICE);
+        webrtc.localStream.getTracks().forEach(t=>webrtc.pc.addTrack(t,webrtc.localStream));
+        webrtc.pc.ontrack=e=>{$('webrtcRemoteVideo').srcObject=e.streams[0];};
+        webrtc.pc.onicecandidate=e=>{if(e.candidate)send('/webrtc ice '+targetUser+' '+JSON.stringify(e.candidate));};
+        webrtc.pc.oniceconnectionstatechange=()=>{
+          console.log('[WebRTC] ICE state:', webrtc.pc.iceConnectionState);
+          if(webrtc.pc.iceConnectionState==='failed'){
+            addSys('P2P连接失败，可能需要TURN中继');
+            webrtc_hangup();
+          }
+        };
+        webrtc.pc.onconnectionstatechange=()=>{
+          console.log('[WebRTC] state:', webrtc.pc.connectionState);
+          if(webrtc.pc.connectionState==='connected'){webrtc_connected();webrtc_limitBitrate();}
+          else if(webrtc.pc.connectionState==='disconnected'||webrtc.pc.connectionState==='failed'){addSys('通话连接断开');webrtc_hangup();}
+        };
+        const offer=await webrtc.pc.createOffer();
+        await webrtc.pc.setLocalDescription(offer);
+        send('/webrtc offer '+targetUser+' '+JSON.stringify(offer));
+      }catch(err){alert('无法获取摄像头/麦克风权限：'+err.message);webrtc_reset();}
+    }
+    /* 通话建立后限制视频码率，减少卡顿（音频走 opus 默认） */
+    function webrtc_limitBitrate(){
+      try{
+        if(!webrtc.pc||!webrtc.pc.getSenders)return;
+        webrtc.pc.getSenders().forEach(s=>{
+          if(s.track&&s.track.kind==='video'){
+            const p=s.getParameters();
+            if(!p.encodings||!p.encodings.length)p.encodings=[{}];
+            p.encodings[0].maxBitrate=400000;   // 视频上限 400kbps
+            p.encodings[0].maxFramerate=24;
+            s.setParameters(p).catch(function(){});
+          }
+        });
+      }catch(e){}
+    }
+    async function webrtc_onIncomingCall(fromUser){
+      if(webrtc.state!=='idle'){send('/webrtc reject '+fromUser);return;}
+      webrtc.remoteUser=fromUser; webrtc.state='ringing';
+      webrtc_showModal(fromUser,'来电...',false);
+      webrtc_playRing();
+    }
+    function webrtc_onReceiveOffer(fromUser,sdp){webrtc.pendingOffer=JSON.parse(sdp);}
+    async function webrtc_accept(){
+      if(webrtc.state!=='ringing')return;
+      webrtc_stopRing();
+      try{
+        webrtc.localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:{width:{ideal:480},height:{ideal:360},frameRate:{ideal:24}}});
+        $('webrtcLocalVideo').srcObject=webrtc.localStream;
+        applyLocalMirror();
+        webrtc.pc=new RTCPeerConnection(WEBRTC_ICE);
+        webrtc.localStream.getTracks().forEach(t=>webrtc.pc.addTrack(t,webrtc.localStream));
+        webrtc.pc.ontrack=e=>{$('webrtcRemoteVideo').srcObject=e.streams[0];};
+        webrtc.pc.onicecandidate=e=>{if(e.candidate)send('/webrtc ice '+webrtc.remoteUser+' '+JSON.stringify(e.candidate));};
+        webrtc.pc.oniceconnectionstatechange=()=>{
+          console.log('[WebRTC] ICE state:', webrtc.pc.iceConnectionState);
+          if(webrtc.pc.iceConnectionState==='failed'){
+            addSys('P2P连接失败，可能需要TURN中继');
+            webrtc_hangup();
+          }
+        };
+        webrtc.pc.onconnectionstatechange=()=>{
+          console.log('[WebRTC] state:', webrtc.pc.connectionState);
+          if(webrtc.pc.connectionState==='connected'){webrtc_connected();webrtc_limitBitrate();}
+          else if(webrtc.pc.connectionState==='disconnected'||webrtc.pc.connectionState==='failed'){addSys('通话连接断开');webrtc_hangup();}
+        };
+        await webrtc.pc.setRemoteDescription(webrtc.pendingOffer);
+        webrtc.iceQueue.forEach(c=>webrtc.pc.addIceCandidate(c));
+        webrtc.iceQueue=[];
+        const answer=await webrtc.pc.createAnswer();
+        await webrtc.pc.setLocalDescription(answer);
+        send('/webrtc answer '+webrtc.remoteUser+' '+JSON.stringify(answer));
+        webrtc.state='connecting'; $('webrtcStatus').textContent='连接中...';
+      }catch(err){alert('无法获取摄像头/麦克风权限：'+err.message);send('/webrtc reject '+webrtc.remoteUser);webrtc_reset();}
+    }
+    async function webrtc_onReceiveAnswer(fromUser,sdp){
+      if(webrtc.state==='calling'&&webrtc.pc){
+        await webrtc.pc.setRemoteDescription(JSON.parse(sdp));
+        webrtc.state='connecting'; $('webrtcStatus').textContent='连接中...';
+      }
+    }
+    async function webrtc_onReceiveIce(fromUser,candidate){
+      const ice=JSON.parse(candidate);
+      if(webrtc.pc&&webrtc.pc.remoteDescription)await webrtc.pc.addIceCandidate(ice);
+      else webrtc.iceQueue.push(ice);
+    }
+    function webrtc_connected(){
+      webrtc.state='connected'; webrtc_hideModal();
+      $('webrtcVideo').classList.remove('hidden');
+      webrtc.seconds=0;
+      webrtc.timer=setInterval(()=>{
+        webrtc.seconds++;
+        const m=String(Math.floor(webrtc.seconds/60)).padStart(2,'0');
+        const s=String(webrtc.seconds%60).padStart(2,'0');
+        $('webrtcTime').textContent=m+':'+s;
+      },1000);
+      addSys('通话已接通');
+    }
+    function webrtc_hangup(){
+      if(webrtc.state!=='idle')send('/webrtc hangup '+webrtc.remoteUser);
+      webrtc_reset();
+    }
+    function webrtc_onRemoteHangup(){addSys('对方已挂断');webrtc_reset();}
+    function webrtc_reset(){
+      webrtc_stopRing();
+      if(webrtc.timer){clearInterval(webrtc.timer);webrtc.timer=null;}
+      if(webrtc.localStream){webrtc.localStream.getTracks().forEach(t=>t.stop());webrtc.localStream=null;}
+      if(webrtc.pc){webrtc.pc.close();webrtc.pc=null;}
+      webrtc.state='idle'; webrtc.remoteUser=''; webrtc.iceQueue=[];
+      webrtc.micMuted=false; webrtc.camMuted=false; webrtc.pendingOffer=null;
+      webrtc_hideModal(); $('webrtcVideo').classList.add('hidden');
+      $('webrtcVideo').classList.remove('swapped');
+      $('webrtcMuteMic').classList.remove('off');$('webrtcMuteCam').classList.remove('off');
+      $('webrtcMuteMic').textContent='🎤';$('webrtcMuteCam').textContent='📷';
+    }
+    function webrtc_showModal(name,status,isCalling){
+      $('webrtcName').textContent=name; $('webrtcStatus').textContent=status;
+      $('webrtcAvatar').classList.toggle('webrtc-ring',!isCalling);
+      $('webrtcAccept').style.display=isCalling?'none':'block';
+      $('webrtcModal').classList.remove('hidden');
+    }
+    function webrtc_hideModal(){$('webrtcModal').classList.add('hidden');}
+    function webrtc_toggleMic(){
+      if(!webrtc.localStream)return;
+      webrtc.micMuted=!webrtc.micMuted;
+      webrtc.localStream.getAudioTracks().forEach(t=>t.enabled=!webrtc.micMuted);
+      $('webrtcMuteMic').classList.toggle('off',webrtc.micMuted);
+      $('webrtcMuteMic').textContent=webrtc.micMuted?'🔇':'🎤';
+    }
+    function webrtc_toggleCam(){
+      if(!webrtc.localStream)return;
+      webrtc.camMuted=!webrtc.camMuted;
+      webrtc.localStream.getVideoTracks().forEach(t=>t.enabled=!webrtc.camMuted);
+      $('webrtcMuteCam').classList.toggle('off',webrtc.camMuted);
+      $('webrtcMuteCam').textContent=webrtc.camMuted?'📷':'📹';
+    }
+    // 本地画面镜像：默认前置照镜子（头往哪偏画面往哪偏），后置真实方向；点 🪞 可手动切换
+    let webrtc_mirrored=true, webrtc_mirrorManual=false;
+    function applyLocalMirror(){
+      const on = webrtc_mirrorManual ? webrtc_mirrored : (webrtc.camFacing!=='environment');
+      webrtc_mirrored = on;
+      const v=$('webrtcLocalVideo');
+      if(v) v.style.transform = on ? 'scaleX(-1)' : '';
+    }
+    function webrtc_toggleMirror(){
+      webrtc_mirrorManual = true;
+      webrtc_mirrored = !webrtc_mirrored;
+      const v=$('webrtcLocalVideo');
+      v.style.transform = webrtc_mirrored ? 'scaleX(-1)' : '';
+      toastFav(webrtc_mirrored ? '🪞 本地画面：镜子模式' : '🪞 本地画面：真实方向');
+    }
+    /* 翻转摄像头（前后切换），换轨不打断通话 */
+    async function webrtc_flipCamera(){
+      if(!webrtc.localStream)return;
+      const cur=webrtc.localStream.getVideoTracks()[0];
+      if(!cur)return;
+      const facing=(webrtc.camFacing==='environment')?'user':'environment';
+      /* 先试 applyConstraints：部分安卓支持无感切换 */
+      try{
+        await cur.applyConstraints({facingMode:facing});
+        webrtc.camFacing=facing;
+        applyLocalMirror();
+        return;
+      }catch(e){}
+      /* 兜底方案（iOS Safari / 不支持动态切换的设备）：停旧摄像头→开新摄像头→换轨 */
+      webrtc.camFacing=facing;
+      try{
+        cur.stop();
+        const nv=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:480},height:{ideal:360},frameRate:{ideal:24},facingMode:facing}});
+        const nt=nv.getVideoTracks()[0];
+        const ls=webrtc.localStream;
+        ls.removeTrack(cur);
+        ls.addTrack(nt);
+        if(webrtc.pc){
+          webrtc.pc.getSenders().forEach(s=>{if(s.track&&s.track.kind==='video')s.replaceTrack(nt);});
+        }
+        $('webrtcLocalVideo').srcObject=ls;
+        applyLocalMirror();
+      }catch(e2){
+        addSys('翻转摄像头失败：'+e2.message);
+      }
+    }
+    /* 点击视频切换大小：点自己→自己放大；再点→换回 */
+    function webrtc_swapView(){
+      const w=$('webrtcVideo');
+      w.classList.toggle('swapped');
+      if(w.classList.contains('swapped'))addSys('已切换到自己全屏，点击对方画面可切回');
+      else addSys('已切回对方全屏');
+    }
+    let _ringOsc=null,_ringGain=null;
+    function webrtc_playRing(){
+      try{
+        const ctx=new (window.AudioContext||window.webkitAudioContext)();
+        _ringOsc=ctx.createOscillator();_ringGain=ctx.createGain();
+        _ringOsc.connect(_ringGain);_ringGain.connect(ctx.destination);
+        _ringOsc.frequency.value=800;_ringGain.gain.value=0.1;_ringOsc.start();
+        let on=true;
+        _ringOsc._interval=setInterval(()=>{on=!on;_ringGain.gain.value=on?0.1:0;},500);
+      }catch(e){}
+    }
+    function webrtc_stopRing(){
+      if(_ringOsc){clearInterval(_ringOsc._interval);try{_ringOsc.stop();}catch(e){}_ringOsc=null;_ringGain=null;}
+    }
+    // ===== 微信模式：好友 + 单聊 =====
+    const wx = { convs: [], friends: [], reqs: [], openTab: 'conv', curChat: '', curNick: '' };
+    const wxPub = { last: '', time: 0 };   // 公共聊天室最后一条消息
+    const wxUserMap = {};   // username -> {nick, avatar}
+    function escHtml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function wx_avatarOf(uname) { const u = wxUserMap[uname]; return u && u.avatar ? u.avatar : ''; }
+    function wx_avaHtml(uname, nick) {
+      const av = wx_avatarOf(uname);
+      if (av) return '<div class="wx-ava"><img src="' + escHtml(av) + '"></div>';
+      return '<div class="wx-ava def">' + escHtml((nick || '?').slice(0, 1)) + '</div>';
+    }
+    function wx_fmtTime(ts) {
+      const t = parseInt(ts, 10); if (!t) return '';
+      const d = new Date(t * 1000), now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      if (d.toDateString() === now.toDateString()) return pad(d.getHours()) + ':' + pad(d.getMinutes());
+      return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+    }
+    function wx_handle(d) {
+      if (d === 'FRIENDLIST_REFRESH') { wx_refresh(); return; }
+      if (d.indexOf('FRIENDREQ|') === 0) {
+        const p = d.slice(10).replace(/[\r\n]+$/, '').split('|');
+        addSys('📇 收到好友申请：' + decodeURIComponent(p[1] || p[0]));
+        wx_refresh(); return;
+      }
+      if (d.indexOf('FRIENDOK|') === 0) {
+        const p = d.slice(9).replace(/[\r\n]+$/, '').split('|');
+        addSys('✅ ' + decodeURIComponent(p[1] || p[0]) + ' 同意了你的好友申请');
+        wx_refresh(); return;
+      }
+      if (d.indexOf('FRIENDDEL|') === 0) {
+        const p = d.slice(10).replace(/[\r\n]+$/, '').split('|');
+        addSys('💔 好友 ' + (wxUserMap[p[0]] ? wxUserMap[p[0]].nick : p[0]) + ' 已删除你');
+        wx_refresh(); return;
+      }
+      if (d.indexOf('FRIENDLIST|') === 0) {
+        const list = d.slice(11).replace(/[\r\n]+$/, '');
+        wx.friends = list.split(';').filter(x => x).map(x => { const f = x.split('|'); return { uname: f[0], nick: decodeURIComponent(f[1] || f[0]), avatar: decodeURIComponent(f[2] || '') }; });
+        wx.friends.forEach(f => { wxUserMap[f.uname] = { nick: f.nick, avatar: f.avatar }; });
+        wx_renderFriends(); wx_renderConvs(); wx_updateBadges();
+        return;
+      }
+      if (d.indexOf('FRIENDREQS|') === 0) {
+        const list = d.slice(11).replace(/[\r\n]+$/, '');
+        wx.reqs = list.split(';').filter(x => x).map(x => { const f = x.split('|'); return { uname: f[0], nick: decodeURIComponent(f[1] || f[0]) }; });
+        wx_renderReqs(); wx_updateBadges();
+        return;
+      }
+      if (d.indexOf('PM|') === 0) {
+        const p = d.slice(3).replace(/[\r\n]+$/, '').split('|');
+        const from = p[0], fromNick = decodeURIComponent(p[1] || from), mid = p[2], t = p[3], content = decodeURIComponent(p.slice(4).join('|'));
+        wxUserMap[from] = wxUserMap[from] || { nick: fromNick, avatar: '' };
+        if (wx.curChat === from && $('pmChatModal').classList.contains('open')) wx_pmAppend(from, fromNick, mid, t, content, false);
+        else { addSys('💬 ' + fromNick + ' 发来单聊消息'); wx_refreshConvsOnly(); }
+        return;
+      }
+      if (d.indexOf('PMSENT|') === 0) {
+        const p = d.slice(7).replace(/[\r\n]+$/, '').split('|');
+        const to = p[0], toNick = decodeURIComponent(p[1] || to), mid = p[2], t = p[3], content = decodeURIComponent(p.slice(4).join('|'));
+        wxUserMap[to] = wxUserMap[to] || { nick: toNick, avatar: '' };
+        if (wx.curChat === to && $('pmChatModal').classList.contains('open')) wx_pmAppend(to, toNick, mid, t, content, true);
+        wx_refreshConvsOnly();
+        return;
+      }
+      if (d.indexOf('PMHIST|') === 0) {
+        const body = d.slice(7).replace(/[\r\n]+$/, '');
+        const i1 = body.indexOf('|'); if (i1 < 0) return;
+        const uname = body.slice(0, i1);
+        const rest2 = body.slice(i1 + 1);
+        const i2 = rest2.indexOf('|'); if (i2 < 0) return;
+        const nick = decodeURIComponent(rest2.slice(0, i2));
+        const hist = rest2.slice(i2 + 1);
+        wx.curNick = nick; wxUserMap[uname] = wxUserMap[uname] || { nick: nick, avatar: '' };
+        $('pmchatTitle').textContent = nick;
+        const box = $('pmchatMsgs'); box.innerHTML = '';
+        const items = hist.split(';').filter(x => x).reverse();   // 服务器按最新在前返回，反转为最旧在前，保证从上到下时间正序
+        if (!items.length) box.innerHTML = '<div style="text-align:center;color:#b2b2b2;font-size:.8rem;padding:1rem">和 ' + escHtml(nick) + ' 打个招呼吧~</div>';
+        items.forEach(it => {
+          const f = it.split('|'); if (f.length < 4) return;
+          const mine = f[1] === username;
+          wx_pmAppend(uname, mine ? nick : (wxUserMap[uname] ? wxUserMap[uname].nick : nick), f[0], f[3], decodeURIComponent(f[2]), mine);
+        });
+        box.scrollTop = box.scrollHeight;
+        return;
+      }
+      if (d.indexOf('CONVOS|') === 0) {
+        const list = d.slice(7).replace(/[\r\n]+$/, '');
+        wx.convs = list.split(';').filter(x => x).map(x => { const f = x.split('|'); return { uname: f[0], nick: decodeURIComponent(f[1] || f[0]), last: decodeURIComponent(f[2] || ''), time: f[3] || '0', unread: parseInt(f[4] || '0', 10) }; });
+        wx.convs.forEach(c => { wxUserMap[c.uname] = wxUserMap[c.uname] || { nick: c.nick, avatar: '' }; });
+        wx_renderConvs(); wx_updateBadges();
+        return;
+      }
+    }
+    function wx_renderFriends() {
+      const box = $('wxFriends');
+      box.innerHTML = '';
+      if (!wx.friends.length) { box.innerHTML = '<span style="color:#a1887f;font-size:.82rem;padding:.5rem">暂无好友，去添加吧~</span>'; return; }
+      wx.friends.forEach(f => {
+        const item = document.createElement('div');
+        item.className = 'wx-item';
+        item.innerHTML = wx_avaHtml(f.uname, f.nick) + '<div class="wx-mid"><div class="wx-name">' + escHtml(f.nick) + '</div><div class="wx-last">用户名：' + escHtml(f.uname) + '</div></div>'
+          + '<button class="wx-btn-mini wx-del">删除</button>';
+        item.onclick = () => wx_openChat(f.uname, f.nick);
+        item.querySelector('.wx-del').onclick = (e) => {
+          e.stopPropagation();
+          if (confirm('确定删除好友「' + f.nick + '」吗？删除后聊天记录仍保留')) {
+            send('/friend del ' + f.uname);
+          }
+        };
+        box.appendChild(item);
+      });
+    }
+    function wx_renderReqs() {
+      const box = $('wxReqs');
+      box.innerHTML = '';
+      if (!wx.reqs.length) { box.innerHTML = '<span style="color:#a1887f;font-size:.82rem;padding:.5rem">暂无好友申请</span>'; return; }
+      wx.reqs.forEach(r => {
+        const item = document.createElement('div');
+        item.className = 'wx-item';
+        item.innerHTML = wx_avaHtml(r.uname, r.nick) + '<div class="wx-mid"><div class="wx-name">' + escHtml(r.nick) + '</div><div class="wx-last">用户名：' + escHtml(r.uname) + '</div></div>'
+          + '<button class="wx-btn-mini wx-accept">同意</button><button class="wx-btn-mini wx-reject">拒绝</button>';
+        item.querySelector('.wx-accept').onclick = (e) => { e.stopPropagation(); send('/friend accept ' + r.uname); };
+        item.querySelector('.wx-reject').onclick = (e) => { e.stopPropagation(); send('/friend reject ' + r.uname); };
+        box.appendChild(item);
+      });
+    }
+    function wx_renderConvs() {
+      const box = $('wxConvs');
+      box.innerHTML = '';
+      // 固定第一项：公共聊天室（人人可进）
+      const pub = document.createElement('div');
+      pub.className = 'wx-item';
+      pub.innerHTML = '<div class="wx-ava def" style="background:linear-gradient(135deg,#b3e5fc,#4fc3f7)">🐻</div>'
+        + '<div class="wx-mid"><div class="wx-name">熊出没聊天室 <span class="wx-req-badge" style="background:#07c160;min-width:auto">公共</span></div>'
+        + '<div class="wx-last">' + escHtml(wxPub.last || '欢迎来到熊出没聊天室~') + '</div></div>'
+        + '<span class="wx-time">' + (wxPub.time ? wx_fmtTime(wxPub.time) : '') + '</span>';
+      pub.onclick = () => { $('wxModal').classList.remove('open'); };
+      box.appendChild(pub);
+      if (!wx.convs.length) {
+        box.appendChild((function () { const d = document.createElement('div'); d.style.cssText = 'padding:.6rem 1rem;color:#a1887f;font-size:.82rem'; d.textContent = '暂无单聊会话，去通讯录加好友吧~'; return d; })());
+        wx_updateBadges();
+        return;
+      }
+      wx.convs.forEach(c => {
+        const item = document.createElement('div');
+        item.className = 'wx-item';
+        const unreadHtml = c.unread > 0 ? '<span class="wx-unread">' + c.unread + '</span>' : '';
+        item.innerHTML = wx_avaHtml(c.uname, c.nick)
+          + '<div class="wx-mid"><div class="wx-name">' + escHtml(c.nick) + unreadHtml + '</div><div class="wx-last">' + escHtml(c.last) + '</div></div>'
+          + '<span class="wx-time">' + wx_fmtTime(c.time) + '</span>';
+        item.onclick = () => wx_openChat(c.uname, c.nick);
+        box.appendChild(item);
+      });
+      wx_updateBadges();
+    }
+    function wx_updateBadges() {
+      const total = wx.convs.reduce((s, c) => s + (c.unread || 0), 0) + wx.reqs.length;
+      const b = $('wxBadge');
+      if (total > 0) { b.textContent = total; b.style.display = ''; } else b.style.display = 'none';
+      const rb = $('wxReqBadge');
+      if (wx.reqs.length > 0) { rb.textContent = wx.reqs.length; rb.style.display = ''; } else rb.style.display = 'none';
+    }
+    function wx_openChat(uname, nick) {
+      wx.curChat = uname; wx.curNick = nick || (wxUserMap[uname] ? wxUserMap[uname].nick : uname);
+      $('pmchatTitle').textContent = wx.curNick;
+      $('pmchatMsgs').innerHTML = '<div style="text-align:center;color:#b2b2b2;font-size:.8rem;padding:1rem">加载中...</div>';
+      $('pmChatModal').classList.add('open');
+      $('wxModal').classList.remove('open');
+      send('/pm_hist ' + uname + ' 50');
+      send('/pm_read ' + uname);
+    }
+    function wx_pmAppend(fromUser, displayNick, mid, timeStr, content, mine) {
+      const box = $('pmchatMsgs');
+      const row = document.createElement('div');
+      row.className = 'pmchat-row ' + (mine ? 'mine' : 'them');
+      const ava = document.createElement('div');
+      ava.className = 'pmchat-ava';
+      const av = wx_avatarOf(fromUser);
+      if (av) { const im = document.createElement('img'); im.src = av; im.alt = ''; ava.appendChild(im); }
+      else ava.textContent = (displayNick || '?').slice(0, 1);
+      const bub = document.createElement('div');
+      bub.className = 'pmchat-bubble';
+      try {
+        if (content.indexOf('[图片]') === 0) {
+          const im = document.createElement('img');
+          im.src = content.slice(4); im.loading = 'lazy'; im.alt = '图片';
+          bub.appendChild(im);
+        } else if (content.indexOf('[文件]') === 0) {
+          const u = content.slice(4);
+          const i = u.indexOf('|');
+          const nm = i > 0 ? u.slice(0, i) : '文件';
+          const url = i > 0 ? u.slice(i + 1) : u;
+          const a = document.createElement('a');
+          a.className = 'pmchat-msg-file';
+          a.href = url; a.download = nm; a.target = '_blank'; a.rel = 'noopener';
+          a.innerHTML = '📎 ' + escHtml(nm);
+          bub.appendChild(a);
+        } else if (content.indexOf('[视频]') === 0) {
+          const u = content.slice(4); const i = u.indexOf('|');
+          const url = i > 0 ? u.slice(i + 1) : u;
+          const v = document.createElement('video');
+          v.className = 'pmchat-msg-video'; v.src = url; v.controls = true; v.preload = 'metadata';
+          bub.appendChild(v);
+        } else if (content.indexOf('[语音]') === 0) {
+          const u = content.slice(4); const i = u.indexOf('|');
+          const url = i > 0 ? u.slice(i + 1) : u;
+          const au = document.createElement('audio');
+          au.className = 'pmchat-msg-audio'; au.src = url; au.controls = true; au.preload = 'metadata';
+          bub.appendChild(au);
+        } else {
+          const card = renderInviteCard(content);
+          if (card) bub.appendChild(card);
+          else bub.textContent = content;
+        }
+      } catch (err) { bub.textContent = content; }
+      row.appendChild(ava); row.appendChild(bub);
+      box.appendChild(row);
+      box.scrollTop = box.scrollHeight;
+    }
+    function wx_sendMsg() {
+      const v = $('pmchatInput').value.trim();
+      if (!v || !wx.curChat) return;
+      send('/pm ' + wx.curChat + ' ' + v);
+      $('pmchatInput').value = '';
+    }
+    // ===== 单聊富媒体：上传/语音/游戏/表情 =====
+    function pmSendText(t) { if (!wx.curChat) return; send('/pm ' + wx.curChat + ' ' + t); }
+    async function pmUpload(type, f, ext, name) {
+      const buf = await f.arrayBuffer();
+      const r = await fetch('/upload?ext=' + encodeURIComponent(ext), { method: 'POST', body: buf });
+      const j = await r.json(); if (!j.ok) throw new Error(j.msg || 'failed');
+      if (type === 'img') pmSendText('[图片]' + j.url);
+      else if (type === 'file') pmSendText('[文件]' + name + '|' + j.url);
+      else if (type === 'video') pmSendText('[视频]' + name + '|' + j.url);
+      else if (type === 'audio') pmSendText('[语音]' + name + '|' + j.url);
+    }
+    $('pmchatPlus').onclick = () => {
+      const t = $('pmchatTools');
+      const show = t.style.display === 'none';
+      t.style.display = show ? 'flex' : 'none';
+      $('pmGameMenu').style.display = 'none';
+      $('pmEmojiMenu').style.display = 'none';
+    };
+    $('pmTImg').onclick = () => $('pmfImg').click();
+    $('pmfImg').onchange = async () => {
+      const f = $('pmfImg').files[0]; $('pmfImg').value = ''; if (!f || !wx.curChat) return;
+      const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[f.type];
+      if (!ext) { addSys('仅支持 png/jpg/gif/webp'); return; }
+      if (f.size > 10 * 1024 * 1024) { addSys('最大 10MB'); return; }
+      try { await pmUpload('img', f, ext, ''); } catch (e) { addSys('上传失败: ' + e.message); }
+    };
+    $('pmTFile').onclick = () => $('pmfFile').click();
+    $('pmfFile').onchange = async () => {
+      const f = $('pmfFile').files[0]; $('pmfFile').value = ''; if (!f || !wx.curChat) return;
+      if (f.size > 50 * 1024 * 1024) { addSys('文件最大 50MB'); return; }
+      const ext = (f.name.split('.').pop() || 'bin').toLowerCase();
+      try { await pmUpload('file', f, ext, f.name); } catch (e) { addSys('上传失败: ' + e.message); }
+    };
+    $('pmTVideo').onclick = () => $('pmfVideo').click();
+    $('pmfVideo').onchange = async () => {
+      const f = $('pmfVideo').files[0]; $('pmfVideo').value = ''; if (!f || !wx.curChat) return;
+      if (f.size > 50 * 1024 * 1024) { addSys('视频最大 50MB'); return; }
+      const ext = (f.name.split('.').pop() || 'mp4').toLowerCase();
+      try { await pmUpload('video', f, ext, f.name); } catch (e) { addSys('上传失败: ' + e.message); }
+    };
+    // 单聊语音（按住说话）
+    let pmRec = null, pmChunks = [], pmIsRec = false, pmRecTimer = null, pmRecStart = 0;
+    async function pmStartRec() {
+      if (pmIsRec || !wx.curChat) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        let mime = '';
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported) {
+          if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) mime = 'audio/webm;codecs=opus';
+          else if (MediaRecorder.isTypeSupported('audio/webm')) mime = 'audio/webm';
+          else if (MediaRecorder.isTypeSupported('audio/mp4')) mime = 'audio/mp4';
+        }
+        pmRec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        pmChunks = [];
+        pmRec.ondataavailable = e => { if (e.data.size > 0) pmChunks.push(e.data); };
+        pmRec.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          const dur = Math.round((Date.now() - pmRecStart) / 1000);
+          if (dur < 1) { addSys('录音时间太短'); return; }
+          const ext = mime.indexOf('mp4') >= 0 ? 'm4a' : 'webm';
+          const blob = new Blob(pmChunks, { type: mime || 'audio/webm' });
+          try {
+            const buf = await blob.arrayBuffer();
+            const r = await fetch('/upload?ext=' + ext, { method: 'POST', body: buf });
+            const j = await r.json(); if (!j.ok) throw new Error(j.msg || 'failed');
+            pmSendText('[语音]语音' + dur + '秒.' + ext + '|' + j.url);
+          } catch (e) { addSys('语音上传失败: ' + e.message); }
+        };
+        pmRec.start();
+        pmIsRec = true; pmRecStart = Date.now();
+        const btn = $('pmTVoice');
+        btn.innerHTML = '<span class="t-ic">🔴</span>松开结束';
+        btn.style.background = '#ffe0e0';
+        let secs = 0;
+        pmRecTimer = setInterval(() => { secs++; btn.innerHTML = '<span class="t-ic">🔴</span>' + secs + 's'; if (secs >= 60) pmStopRec(); }, 1000);
+      } catch (e) { addSys('无法访问麦克风: ' + e.message); }
+    }
+    function pmStopRec() {
+      if (!pmIsRec) return;
+      pmIsRec = false; clearInterval(pmRecTimer);
+      const btn = $('pmTVoice');
+      btn.innerHTML = '<span class="t-ic">🎤</span>按住说话'; btn.style.background = '';
+      if (pmRec && pmRec.state !== 'inactive') pmRec.stop();
+    }
+    $('pmTVoice').addEventListener('mousedown', pmStartRec);
+    $('pmTVoice').addEventListener('mouseup', pmStopRec);
+    $('pmTVoice').addEventListener('mouseleave', pmStopRec);
+    $('pmTVoice').addEventListener('touchstart', e => { e.preventDefault(); pmStartRec(); });
+    $('pmTVoice').addEventListener('touchend', e => { e.preventDefault(); pmStopRec(); });
+    // 游戏邀请
+    $('pmTGame').onclick = () => {
+      const g = $('pmGameMenu'), e = $('pmEmojiMenu');
+      const show = g.style.display === 'none';
+      g.style.display = show ? 'flex' : 'none';
+      e.style.display = 'none';
+    };
+    $('pmGameMenu').querySelectorAll('button').forEach(b => {
+      b.onclick = () => {
+        const g = b.dataset.g;
+        const names = { 'xiangqi.html': '中国象棋', 'gomoku.html': '五子棋', 'sanxiao.html': '三消小院', 'snake.html': '贪吃蛇', 'tank.html': '坦克大战', 'gun.html': '枪战肉鸽' };
+        $('pmGameMenu').style.display = 'none';
+        $('pmchatTools').style.display = 'none';
+        if (g === 'sanxiao.html') {
+          // 三消为单人游戏，直接发页面链接
+          pmSendText('来玩' + names[g] + '！' + location.origin + '/' + g);
+          return;
+        }
+        // 联机游戏：记住发送目标，跳转游戏页创建房间（配置）后由游戏页直接发送私聊邀请
+        try {
+          sessionStorage.setItem('pmInviteTarget', wx.curChat);
+          sessionStorage.setItem('pmInviteNick', wx.curNick || wx.curChat);
+          sessionStorage.setItem('pmAuthToken', localStorage.getItem('auth_token') || '');
+        } catch (e) { }
+        location.href = location.origin + '/' + g;
+      };
+    });
+    // 从游戏页跳回：自动把游戏邀请发送到私聊对象
+    function wx_checkInvite() {
+      let msg = '', target = '', nick2 = '';
+      try {
+        msg = sessionStorage.getItem('pmInviteMsg') || '';
+        target = sessionStorage.getItem('pmInviteTarget') || '';
+        nick2 = sessionStorage.getItem('pmInviteNick') || target;
+      } catch (e) { return; }
+      if (!msg || !target) return;
+      try { sessionStorage.removeItem('pmInviteMsg'); sessionStorage.removeItem('pmInviteTarget'); sessionStorage.removeItem('pmInviteNick'); } catch (e) { }
+      send('/pm ' + target + ' ' + msg);
+      toastFav('📨 游戏邀请已发送给 ' + nick2);
+      // 直接打开与该好友的单聊窗口，让对方看到邀请卡
+      wx_openChat(target, nick2);
+    }
+    // 表情
+    $('pmTEmoji').onclick = () => {
+      const e = $('pmEmojiMenu'), g = $('pmGameMenu');
+      const show = e.style.display === 'none';
+      e.style.display = show ? 'flex' : 'none';
+      g.style.display = 'none';
+    };
+    $('pmEmojiMenu').querySelectorAll('button').forEach(b => {
+      b.onclick = () => {
+        $('pmchatInput').value += b.dataset.e;
+        $('pmchatInput').focus();
+        $('pmEmojiMenu').style.display = 'none';
+      };
+    });
+    function wx_refresh() { try { send('/friend list'); send('/friend reqs'); send('/convos'); } catch (e) { } }
+    function wx_refreshConvsOnly() { try { send('/convos'); } catch (e) { } }
+    $('bWx').onclick = () => { $('wxModal').classList.add('open'); wx_refresh(); };
+    $('wxClose').onclick = () => $('wxModal').classList.remove('open');
+    $('wxModal').onclick = e => { if (e.target.id === 'wxModal') $('wxModal').classList.remove('open'); };
+    $('wxTabConv').onclick = () => {
+      wx.openTab = 'conv';
+      $('wxTabConv').classList.add('on'); $('wxTabFriend').classList.remove('on');
+      $('wxConvPanel').style.display = ''; $('wxFriendPanel').style.display = 'none';
+      wx_refreshConvsOnly();
+    };
+    $('wxTabFriend').onclick = () => {
+      wx.openTab = 'friend';
+      $('wxTabFriend').classList.add('on'); $('wxTabConv').classList.remove('on');
+      $('wxFriendPanel').style.display = ''; $('wxConvPanel').style.display = 'none';
+      send('/friend list'); send('/friend reqs');
+    };
+    $('wxAddBtn').onclick = () => {
+      const v = $('wxAddUser').value.trim();
+      if (!v) return;
+      send('/friend add ' + v);
+      $('wxAddUser').value = '';
+    };
+    $('wxAddUser').addEventListener('keydown', e => { if (e.key === 'Enter') $('wxAddBtn').onclick(); });
+    $('pmchatBack').onclick = () => { $('pmChatModal').classList.remove('open'); $('wxModal').classList.add('open'); wx_refreshConvsOnly(); };
+    $('pmchatClose').onclick = () => { $('pmChatModal').classList.remove('open'); wx_refreshConvsOnly(); };
+    $('pmchatCall').onclick = () => {
+      if (!wx.curChat || !wx.curNick) return;
+      try { webrtc_start(wx.curNick); } catch (e) { alert('无法发起通话: ' + e.message); }
+    };
+    $('pmchatSend').onclick = wx_sendMsg;
+    $('pmchatInput').addEventListener('keydown', e => { if (e.key === 'Enter') wx_sendMsg(); });
+    // ===== 个人聊天背景（跟账号走，存服务器；本地按账号缓存兜底） =====
+    function bgKey() { return 'chat_bg_' + (username || ''); }
+    function bgApplyOnly(dataUrl) {
+      const body = document.body;
+      if (dataUrl) {
+        body.style.backgroundImage = "linear-gradient(rgba(255,248,225,.48), rgba(255,248,225,.48)), url('" + dataUrl + "')";
+        body.style.backgroundSize = 'cover';
+        body.style.backgroundPosition = 'center';
+      } else {
+        body.style.backgroundImage = '';
+        body.style.backgroundSize = '';
+      }
+    }
+    function bgSet(dataUrl) {
+      bgApplyOnly(dataUrl);
+      try { if (dataUrl) localStorage.setItem(bgKey(), dataUrl); else localStorage.removeItem(bgKey()); } catch (e) { }
+      send('/bg ' + (dataUrl || ''));
+    }
+    function bgFetch() { try { send('BGGET'); } catch (e) { } }
+    function bgInit() {
+      // 先应用本地缓存（账号隔离），再向服务器拉取权威值
+      let local = ''; try { local = localStorage.getItem(bgKey()) || ''; } catch (e) { }
+      if (local) bgApplyOnly(local);
+      bgFetch();
+    }
+    function bgFile2DataUrl(file, cb) {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 1600, maxH = 1600;
+        let w = img.width, h = img.height;
+        if (w > maxW || h > maxH) { const r = Math.min(maxW / w, maxH / h); w = Math.round(w * r); h = Math.round(h * r); }
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        try { cb(c.toDataURL('image/jpeg', 0.82)); } catch (e) { cb(img.src); }
+      };
+      img.onerror = () => alert('图片读取失败，请换一张试试');
+      img.src = URL.createObjectURL(file);
+    }
+    $('pmBgBtn').onclick = () => $('fBg').click();
+    $('fBg').onchange = async () => {
+      const f = $('fBg').files[0]; if (!f) return;
+      if (f.size > 10 * 1024 * 1024) { alert('图片最大 10MB'); return; }
+      const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[f.type] || 'jpg';
+      addSys('🖼️ 背景上传中...');
+      try {
+        const buf = await f.arrayBuffer();
+        const r = await fetch('/upload?ext=' + ext, { method: 'POST', body: buf });
+        const j = await r.json(); if (!j.ok) throw new Error(j.msg || 'failed');
+        bgSet(location.origin + j.url);
+        addSys('🎨 聊天背景已更新（仅你自己可见）');
+      } catch (e) { addSys('背景上传失败: ' + e.message); }
+    };
+    $('pmBgUrlBtn').onclick = async () => {
+      const u = $('pmBgUrl').value.trim();
+      if (!u) return;
+      if (/^data:/.test(u)) {
+        // dataURL 超长（超过服务器 WS 缓冲），先上传拿短链接
+        addSys('🖼️ 背景上传中...');
+        try {
+          const blob = await (await fetch(u)).blob();
+          const buf = await blob.arrayBuffer();
+          const r = await fetch('/upload?ext=png', { method: 'POST', body: buf });
+          const j = await r.json(); if (!j.ok) throw new Error(j.msg || 'failed');
+          bgSet(location.origin + j.url);
+          addSys('🎨 聊天背景已更新（仅你自己可见）');
+        } catch (e) { addSys('背景上传失败: ' + e.message); return; }
+      } else {
+        bgSet(u);
+        addSys('🎨 聊天背景已更新（仅你自己可见）');
+      }
+      $('pmBgUrl').value = '';
+    };
+    $('pmBgReset').onclick = () => { bgSet(''); addSys('🎨 已恢复默认背景'); };
+    bgInit();
+    $('webrtcCallBtn').onclick=()=>{if(pmTo)webrtc_start(pmTo);};
+    $('webrtcAccept').onclick=webrtc_accept;
+    $('webrtcHangup').onclick=webrtc_hangup;
+    $('webrtcHangup2').onclick=webrtc_hangup;
+    $('webrtcMuteMic').onclick=webrtc_toggleMic;
+    $('webrtcMuteCam').onclick=webrtc_toggleCam;
+    $('webrtcFlipCam').onclick=webrtc_flipCamera;
+    // 本地画面镜像切换（默认镜子模式：头往哪偏画面往哪偏；点 🪞 切真实方向）
+    $('webrtcMirror').onclick=webrtc_toggleMirror;
+    $('webrtcLocalVideo').addEventListener('click',webrtc_swapView);
+    $('webrtcRemoteVideo').addEventListener('click',webrtc_swapView);
     // 退出登录入口已移至个人主页（pmLogout）
+    // 页面加载即检查登录态：没有 token 立刻全屏登录页，避免 ws 未连上时聊天室裸奔
+    if (!localStorage.getItem('auth_token')) showLogin('请先登录');
     connect();
+  </script>
+  <script>
+    /* PWA：注册 Service Worker（网络优先，不缓存旧页面） */
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/sw.js').catch(function (e) { /* 静默失败，不影响使用 */ });
+      });
+    }
   </script>
 </body>
 </html>

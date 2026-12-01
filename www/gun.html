@@ -338,11 +338,30 @@ function send(t) {
   else if (ws) pendingSends.push(t);   // 未连接先缓存，onopen 后补发
 }
 function handle(d) {
+  // ---- 私聊邀请发送结果 ----
+  if (d.indexOf('PMINVITE|') === 0) {
+    const _ps = d.split('|');
+    if (_ps[1] === 'ok') addNotice('✅ 邀请已发送给 ' + _ps[2] + '，等待对方加入…');
+    else if (_ps[1] === 'err') addNotice('⚠️ 邀请发送失败：' + (_ps[2] || '未知原因') + '，可点「发邀请到聊天室」');
+    return;
+  }
   // ---- 联机房间消息 ----
   if (d.indexOf('GUN|created|') === 0) {
     roomCode = d.slice(12); mode = 'pvp'; rwRole = 'a'; rwRa = 0; rwRb = 0;
     roomWaitShow();
     addNotice('房间 ' + roomCode + ' 已创建，点「发邀请」分享给好友');
+    // 私聊邀请模式：创建成功后留在房间，由服务器直接发私聊邀请
+    try {
+      if (sessionStorage.getItem('pmInviteTarget')) {
+        var _link = location.origin + '/gun.html?room=' + roomCode;
+        var _msg = '【游戏邀请】🎯 枪战肉鸽房间 ' + roomCode + '，点链接进入对局：' + _link;
+        var _tk = sessionStorage.getItem('pmAuthToken') || '';
+        if (_tk && ws && ws.readyState === 1) {
+          ws.send('PMINVITE|' + _tk + '|' + sessionStorage.getItem('pmInviteTarget') + '|' + _msg);
+          addNotice('📨 正在发送邀请给好友…');
+        }
+      }
+    } catch (e) { }
     return;
   }
   if (d.indexOf('GUN|joined|') === 0) {
